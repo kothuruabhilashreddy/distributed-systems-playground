@@ -253,8 +253,11 @@ func main() {
 		reader := bufio.NewReader(os.Stdin)
 		fmt.Println("\nSelect an action:")
 		fmt.Println("1 - Begin Transaction set")
-		fmt.Println("2 - Show balances")
-		fmt.Println("3 - Move to the next set")
+		fmt.Println("2 - PrintBalance")
+		fmt.Println("3 - PrintLog")
+		fmt.Println("4 - PrintDB")
+		fmt.Println("5 - Performance")
+		fmt.Println("6 - Print Client Balance")
 
 		// Read user input
 		input, err := reader.ReadString('\n')
@@ -269,7 +272,7 @@ func main() {
 		// Convert input to integer
 		option, err := strconv.Atoi(input)
 		if err != nil || (option < 1 || option > 3) {
-			fmt.Println("Select option between 1 and 3")
+			fmt.Println("Select option between 1 and 6")
 			continue
 		}
 
@@ -309,8 +312,25 @@ func main() {
 			printAllBalances()
 
 		case 3:
-			fmt.Println("Test case")
+			for _, server := range serverSet {
+				address := getServerAddress(server)
+				conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+				if err != nil {
+					log.Fatalf("Did not connect to server %s: %v", server, err)
+				}
+				defer conn.Close()
 
+				// Create the gRPC client
+				client := pb.NewPaxosServiceClient(conn)
+
+				// Make the PerformTransaction gRPC call
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				stateUpdateRequest := &pb.GetLocalLogsRequest{
+					Server: server,
+				}
+				client.GetLocalLogs(ctx, stateUpdateRequest)
+			}
 		}
 
 		// Check if all sets have been processed
