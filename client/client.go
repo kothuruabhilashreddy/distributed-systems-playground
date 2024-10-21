@@ -115,9 +115,6 @@ func initiateTransaction(tx Transaction, wg *sync.WaitGroup) {
 			fmt.Printf("Recovered in initiateTransaction: %v\n", r)
 		}
 	}()
-
-	fmt.Printf("initiating transaction \n")
-
 	address := getServerAddress(tx.FromServer)
 	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -150,8 +147,8 @@ func initiateTransaction(tx Transaction, wg *sync.WaitGroup) {
 
 	// Handle the response
 	if res.Success {
-		fmt.Printf("Transaction from %s to %s of amount %d was successful\n", tx.FromServer, tx.ToServer, tx.Amount)
-		fmt.Printf("%s \n", res.Message)
+		// fmt.Printf("Transaction from %s to %s of amount %d was successful\n", tx.FromServer, tx.ToServer, tx.Amount)
+		// fmt.Printf("%s \n", res.Message)
 	} else {
 		fmt.Printf("Transaction from %s to %s failed: %s\n", tx.FromServer, tx.ToServer, res.Message)
 	}
@@ -196,17 +193,17 @@ func getServerAddress(server string) string {
 	}
 }
 
-func printAllBalances() {
-	fmt.Printf("Bal S1:  %d\t", printBalance("S1"))
-	fmt.Printf("Bal S2:  %d\t", printBalance("S2"))
-	fmt.Printf("Bal S3:  %d\t", printBalance("S3"))
-	fmt.Printf("Bal S4:  %d\t", printBalance("S4"))
-	fmt.Printf("Bal S5:  %d\n", printBalance("S5"))
+// func printAllBalances() {
+// 	fmt.Printf("Bal S1:  %d\t", printBalance("S1"))
+// 	fmt.Printf("Bal S2:  %d\t", printBalance("S2"))
+// 	fmt.Printf("Bal S3:  %d\t", printBalance("S3"))
+// 	fmt.Printf("Bal S4:  %d\t", printBalance("S4"))
+// 	fmt.Printf("Bal S5:  %d\n", printBalance("S5"))
 
-}
+// }
 
 func updateServerState(server string, state bool) {
-	fmt.Printf("Updating server %s to %t function started \n", server, state)
+	//fmt.Printf("Updating server %s to %t function started \n", server, state)
 	address := getServerAddress(server)
 	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -224,7 +221,7 @@ func updateServerState(server string, state bool) {
 		State: state,
 	}
 	client.UpdateServerState(ctx, stateUpdateRequest)
-	fmt.Printf("State update for server %s to %t  \n", server, state)
+	//fmt.Printf("State update for server %s to %t  \n", server, state)
 
 }
 
@@ -245,8 +242,6 @@ func main() {
 	// Loop until all sets have been processed
 	for {
 		set := sets[currentSetIndex] // Get the current set
-
-		fmt.Printf("\n-- Processing Set %d with live servers: %v --\n", currentSetIndex+1, set.LiveServers)
 
 		// Infinite loop to keep asking for user input for the current set
 		// Display menu options
@@ -271,81 +266,208 @@ func main() {
 
 		// Convert input to integer
 		option, err := strconv.Atoi(input)
-		if err != nil || (option < 1 || option > 3) {
+		if err != nil || (option < 1 || option > 6) {
 			fmt.Println("Select option between 1 and 6")
 			continue
 		}
 
-		// Perform action based on input
 		switch option {
 		case 1:
 			// Begin transaction set
-			fmt.Printf("Entered case 1 with live servers %v \n", set.LiveServers)
-			var wg sync.WaitGroup
-			currentSetIndex++
+			if currentSetIndex > totalSets {
+				fmt.Printf("Transaction sets completed, please select other options")
+			} else {
+				fmt.Printf("\n-- Processing Set %d with live servers: %v --\n", currentSetIndex+1, set.LiveServers)
+				var wg sync.WaitGroup
+				currentSetIndex++
 
-			for _, server := range serverSet {
-				isAlive := false
-				for _, liveServer := range set.LiveServers {
-					// Trim any potential spaces and compare
-					if strings.TrimSpace(server) == strings.TrimSpace(liveServer) {
-						isAlive = true
-						break
+				for _, server := range serverSet {
+					isAlive := false
+					for _, liveServer := range set.LiveServers {
+						// Trim any potential spaces and compare
+						if strings.TrimSpace(server) == strings.TrimSpace(liveServer) {
+							isAlive = true
+							break
+						}
 					}
+					updateServerState(server, isAlive)
 				}
-				updateServerState(server, isAlive)
-			}
 
-			// Process each transaction in the current set
-			for _, tx := range set.Transactions {
-				fmt.Printf("Transaction %s -> %s -> %d initiated\n", tx.FromServer, tx.ToServer, tx.Amount)
-				wg.Add(1)
-				go initiateTransaction(tx, &wg)
-			}
+				// Process each transaction in the current set
+				for _, tx := range set.Transactions {
+					wg.Add(1)
+					go initiateTransaction(tx, &wg)
+				}
 
-			// Wait for all goroutines to finish
-			wg.Wait()
-			fmt.Printf("Finished processing Set %d\n", currentSetIndex+1)
+				// Wait for all goroutines to finish
+				wg.Wait()
+			}
 
 		case 2:
 			// Show balances
-			printAllBalances()
+			fmt.Print("Enter server name: ")
+			serveradd, _ := reader.ReadString('\n')
+			serveradd = strings.TrimSpace(serveradd)
+			address := getServerAddress(serveradd)
+			conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
+			}
+			defer conn.Close()
+
+			// Create the gRPC client
+			client := pb.NewPaxosServiceClient(conn)
+
+			// Make the PerformTransaction gRPC call
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			res, err := client.GetBalance(ctx, &emptypb.Empty{})
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
+			}
+			fmt.Printf("Printing Balance of %s Server = %d \n", serveradd, res.Balance)
+			fmt.Printf("\n")
+			fmt.Printf("\n")
 
 		case 3:
-			for _, server := range serverSet {
-				address := getServerAddress(server)
-				conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
-				if err != nil {
-					log.Fatalf("Did not connect to server %s: %v", server, err)
-				}
-				defer conn.Close()
-
-				// Create the gRPC client
-				client := pb.NewPaxosServiceClient(conn)
-
-				// Make the PerformTransaction gRPC call
-				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-				defer cancel()
-				stateUpdateRequest := &pb.GetLocalLogsRequest{
-					Server: server,
-				}
-				client.GetLocalLogs(ctx, stateUpdateRequest)
+			fmt.Print("Enter server name: ")
+			serveradd, _ := reader.ReadString('\n')
+			serveradd = strings.TrimSpace(serveradd)
+			address := getServerAddress(serveradd)
+			conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
 			}
+			defer conn.Close()
+
+			// Create the gRPC client
+			client := pb.NewPaxosServiceClient(conn)
+
+			// Make the PerformTransaction gRPC call
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			stateUpdateRequest := &pb.GetLocalLogsRequest{
+				Server: serveradd,
+			}
+			res, err := client.GetLocalLogs(ctx, stateUpdateRequest)
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
+			}
+			if len(res.LocalLogs) > 0 {
+				fmt.Printf("Printing local logs of %s Server.... \n", serveradd)
+				for _, trns := range res.LocalLogs {
+					fmt.Printf("%s ---> %s : %d \n", trns.SenderServer, trns.ReceiverServer, trns.Amount)
+				}
+			} else {
+				fmt.Printf("No local logs found for %s Server \n", serveradd)
+			}
+			fmt.Printf("\n")
+			fmt.Printf("\n")
+			fmt.Printf("\n")
+
+		case 4:
+			fmt.Print("Enter server name: ")
+			serveradd, _ := reader.ReadString('\n')
+			serveradd = strings.TrimSpace(serveradd)
+			address := getServerAddress(serveradd)
+			conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
+			}
+			defer conn.Close()
+
+			// Create the gRPC client
+			client := pb.NewPaxosServiceClient(conn)
+
+			// Make the PerformTransaction gRPC call
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			MBRequest := &pb.GetMainBlocksRequest{
+				Server: serveradd,
+			}
+			res, err := client.GetMainBlocks(ctx, MBRequest)
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
+			}
+			if len(res.MainBlockData) > 0 {
+				fmt.Printf("Printing Main Block of %s Server.... \n", serveradd)
+				for _, block := range res.MainBlockData {
+					fmt.Printf("Print Block %d of %d \n", block.BallotNumber, len(res.MainBlockData))
+					for _, trns := range block.CombinedTransactions {
+						fmt.Printf("%s ---> %s : %d \n", trns.SenderServer, trns.ReceiverServer, trns.Amount)
+					}
+					fmt.Printf("\n")
+				}
+			} else {
+				fmt.Printf("No main block found \n")
+			}
+			fmt.Printf("\n")
+			fmt.Printf("\n")
+
+		case 5:
+			fmt.Print("Enter server name: ")
+			serveradd, _ := reader.ReadString('\n')
+			serveradd = strings.TrimSpace(serveradd)
+			address := getServerAddress(serveradd)
+			conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
+			}
+			defer conn.Close()
+
+			// Create the gRPC client
+			client := pb.NewPaxosServiceClient(conn)
+
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			res, err := client.GetPerformance(ctx, &emptypb.Empty{})
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
+			}
+			fmt.Printf("Printing Performance Details of %s Server.... \n", serveradd)
+			fmt.Printf("IncomingRPCCount: %d \n", res.IncomingRPCCount)
+			fmt.Printf("OutgoingRPCCount: %d \n", res.OutgoingRPCCount)
+			fmt.Printf("NumberofCommitedTransactions: %d \n", res.NumberofCommitedTransactions)
+			fmt.Printf("\n")
+			fmt.Printf("\n")
+
+		case 6:
+			fmt.Print("Enter server name: ")
+			serveradd, _ := reader.ReadString('\n')
+			serveradd = strings.TrimSpace(serveradd)
+
+			fmt.Print("Enter client name: ")
+			clientadd, _ := reader.ReadString('\n')
+			clientadd = strings.TrimSpace(clientadd)
+			address := getServerAddress(serveradd)
+			conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
+			}
+			defer conn.Close()
+
+			// Create the gRPC client
+			client := pb.NewPaxosServiceClient(conn)
+
+			// Make the PerformTransaction gRPC call
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			getClientBalanceRequest := &pb.GetClientBalFromServerReq{
+				Server: serveradd,
+				Client: clientadd,
+			}
+			res, err := client.GetClientBalanceFromServer(ctx, getClientBalanceRequest)
+			if err != nil {
+				log.Fatalf("Did not connect to server %s: %v", serveradd, err)
+			}
+			fmt.Printf("Server %s Balance in Server %s  =  %d \n", clientadd, serveradd, res.Balance)
+
 		}
 
-		// Check if all sets have been processed
-		if currentSetIndex >= totalSets {
-			break // Break out of the outer loop once all sets are processed
-		}
+		// if currentSetIndex >= totalSets {
+		// 	break
+		// }
 	}
-
-	// Allow the user to show the balance one last time before terminating
-	fmt.Println("\nAll sets have been processed.")
-	fmt.Println("Final balance")
-
-	// Read user input
-
-	printAllBalances()
 
 	fmt.Println("Exiting. All sets have been processed.")
 }
