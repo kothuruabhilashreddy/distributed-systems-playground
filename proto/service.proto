@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+option go_package = "apaxos-kothuruabhilashreddy/proto";
+
+package pbft;
+
+import "google/protobuf/timestamp.proto";
+
+import "google/protobuf/empty.proto";
+
+message Transaction {
+    string sender_server = 1;  
+    string receiver_server = 2; 
+    int64 amount = 3;       
+}
+
+message pbftRequest {
+    Transaction transaction = 1;
+    google.protobuf.Timestamp timestamp = 2;
+    string client = 3;
+    string digest = 4;
+}
+
+message pbftResponse {
+    bool success = 2;
+}
+
+message PrePrepareRequest {
+    int64 view_number = 1;
+    int64 seq_number = 2;
+    string digest = 3;
+    Transaction transaction = 4;
+}
+
+message PrePrepareResponse {
+    bool success = 1;
+    int64 view_number = 2;
+    int64 seq_number = 3;
+    string digest = 4;
+    Transaction transaction = 5;
+}
+
+message PrepareRequest {
+    int64 view_number = 1;
+    int64 seq_number = 2;
+    string digest = 3;
+    repeated PrePrepareResponse prePrepareResponses = 4;
+}
+
+message PrepareResponse {
+    bool success = 1;
+    int64 view_number = 2;
+    int64 seq_number = 3;
+    string digest = 4;
+    Transaction transaction = 5;
+}
+
+message CommitRequest {
+    int64 view_number = 1;
+    int64 seq_number = 2;
+    string digest = 3;
+    repeated PrepareResponse prepareResonses = 4;
+}
+
+message State {
+    bool state = 1;
+}
+
+
+service PBFT {
+    rpc initatePbft (pbftRequest) returns (pbftResponse);
+    rpc PrePreparePhase (PrePrepareRequest) returns (PrePrepareResponse);
+    rpc PreparePhase (PrepareRequest) returns (PrepareResponse);
+    rpc Commit (CommitRequest) returns (google.protobuf.Empty);
+
+    rpc UpdateServerState(State) returns (google.protobuf.Empty);
+    rpc UpdateByzantineServer(State) returns (google.protobuf.Empty);
+}
