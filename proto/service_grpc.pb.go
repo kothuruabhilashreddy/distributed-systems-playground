@@ -20,7 +20,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PBFT_InitatePbft_FullMethodName           = "/pbft.PBFT/initatePbft"
+	PBFT_InitiatePbft_FullMethodName          = "/pbft.PBFT/initiatePbft"
 	PBFT_PrePreparePhase_FullMethodName       = "/pbft.PBFT/PrePreparePhase"
 	PBFT_PreparePhase_FullMethodName          = "/pbft.PBFT/PreparePhase"
 	PBFT_Commit_FullMethodName                = "/pbft.PBFT/Commit"
@@ -32,10 +32,10 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type PBFTClient interface {
-	InitatePbft(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*PbftResponse, error)
+	InitiatePbft(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*PbftResponse, error)
 	PrePreparePhase(ctx context.Context, in *PrePrepareRequest, opts ...grpc.CallOption) (*PrePrepareResponse, error)
 	PreparePhase(ctx context.Context, in *PrepareRequest, opts ...grpc.CallOption) (*PrepareResponse, error)
-	Commit(ctx context.Context, in *CommitRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	Commit(ctx context.Context, in *CommitRequest, opts ...grpc.CallOption) (*CommitResponse, error)
 	UpdateServerState(ctx context.Context, in *State, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	UpdateByzantineServer(ctx context.Context, in *State, opts ...grpc.CallOption) (*emptypb.Empty, error)
 }
@@ -48,10 +48,10 @@ func NewPBFTClient(cc grpc.ClientConnInterface) PBFTClient {
 	return &pBFTClient{cc}
 }
 
-func (c *pBFTClient) InitatePbft(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*PbftResponse, error) {
+func (c *pBFTClient) InitiatePbft(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*PbftResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PbftResponse)
-	err := c.cc.Invoke(ctx, PBFT_InitatePbft_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, PBFT_InitiatePbft_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -78,9 +78,9 @@ func (c *pBFTClient) PreparePhase(ctx context.Context, in *PrepareRequest, opts 
 	return out, nil
 }
 
-func (c *pBFTClient) Commit(ctx context.Context, in *CommitRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+func (c *pBFTClient) Commit(ctx context.Context, in *CommitRequest, opts ...grpc.CallOption) (*CommitResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(emptypb.Empty)
+	out := new(CommitResponse)
 	err := c.cc.Invoke(ctx, PBFT_Commit_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -112,10 +112,10 @@ func (c *pBFTClient) UpdateByzantineServer(ctx context.Context, in *State, opts 
 // All implementations must embed UnimplementedPBFTServer
 // for forward compatibility.
 type PBFTServer interface {
-	InitatePbft(context.Context, *PbftRequest) (*PbftResponse, error)
+	InitiatePbft(context.Context, *PbftRequest) (*PbftResponse, error)
 	PrePreparePhase(context.Context, *PrePrepareRequest) (*PrePrepareResponse, error)
 	PreparePhase(context.Context, *PrepareRequest) (*PrepareResponse, error)
-	Commit(context.Context, *CommitRequest) (*emptypb.Empty, error)
+	Commit(context.Context, *CommitRequest) (*CommitResponse, error)
 	UpdateServerState(context.Context, *State) (*emptypb.Empty, error)
 	UpdateByzantineServer(context.Context, *State) (*emptypb.Empty, error)
 	mustEmbedUnimplementedPBFTServer()
@@ -128,8 +128,8 @@ type PBFTServer interface {
 // pointer dereference when methods are called.
 type UnimplementedPBFTServer struct{}
 
-func (UnimplementedPBFTServer) InitatePbft(context.Context, *PbftRequest) (*PbftResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method InitatePbft not implemented")
+func (UnimplementedPBFTServer) InitiatePbft(context.Context, *PbftRequest) (*PbftResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method InitiatePbft not implemented")
 }
 func (UnimplementedPBFTServer) PrePreparePhase(context.Context, *PrePrepareRequest) (*PrePrepareResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PrePreparePhase not implemented")
@@ -137,7 +137,7 @@ func (UnimplementedPBFTServer) PrePreparePhase(context.Context, *PrePrepareReque
 func (UnimplementedPBFTServer) PreparePhase(context.Context, *PrepareRequest) (*PrepareResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PreparePhase not implemented")
 }
-func (UnimplementedPBFTServer) Commit(context.Context, *CommitRequest) (*emptypb.Empty, error) {
+func (UnimplementedPBFTServer) Commit(context.Context, *CommitRequest) (*CommitResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Commit not implemented")
 }
 func (UnimplementedPBFTServer) UpdateServerState(context.Context, *State) (*emptypb.Empty, error) {
@@ -167,20 +167,20 @@ func RegisterPBFTServer(s grpc.ServiceRegistrar, srv PBFTServer) {
 	s.RegisterService(&PBFT_ServiceDesc, srv)
 }
 
-func _PBFT_InitatePbft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _PBFT_InitiatePbft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PbftRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(PBFTServer).InitatePbft(ctx, in)
+		return srv.(PBFTServer).InitiatePbft(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: PBFT_InitatePbft_FullMethodName,
+		FullMethod: PBFT_InitiatePbft_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(PBFTServer).InitatePbft(ctx, req.(*PbftRequest))
+		return srv.(PBFTServer).InitiatePbft(ctx, req.(*PbftRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -283,8 +283,8 @@ var PBFT_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*PBFTServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
-			MethodName: "initatePbft",
-			Handler:    _PBFT_InitatePbft_Handler,
+			MethodName: "initiatePbft",
+			Handler:    _PBFT_InitiatePbft_Handler,
 		},
 		{
 			MethodName: "PrePreparePhase",

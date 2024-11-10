@@ -101,7 +101,7 @@ func parseInt64(s string) int64 {
 
 func Make(set Set) *Client {
 	client := &Client{
-		viewNumber:     1,
+		viewNumber:     0,
 		transactions:   set.Transactions,
 		byzantineNodes: set.ByzantineNodes,
 		liveServers:    set.LiveServers,
@@ -116,12 +116,18 @@ type Client struct {
 	liveServers    []string
 }
 
+type ClientDigest struct {
+	Transaction *pb.Transaction
+	ViewNumber  int64
+}
+
 func sendToLeaderWithTimeout(tx *pb.Transaction, viewNumber int64, timeout time.Duration) bool {
 	serverRespCh := make(chan *pb.PbftResponse)
 	var res *pb.PbftResponse // Declare the result variable here
-
+	fmt.Printf("Received new transaction %s -> %s = %d with leader %s\n", tx.SenderServer, tx.ReceiverServer, tx.Amount, constants.Servers[viewNumber%7])
 	go func() {
 		conn, err := connection.GetConnection(constants.Servers[viewNumber%7])
+		fmt.Printf("inside go %s -> %s = %d with leader %s\n", tx.SenderServer, tx.ReceiverServer, tx.Amount, constants.Servers[viewNumber%7])
 		if err != nil {
 			// Wait until timeout is reached to trigger view change
 			fmt.Println("Connection failed; need to initiate view change:", err)
@@ -131,19 +137,23 @@ func sendToLeaderWithTimeout(tx *pb.Transaction, viewNumber int64, timeout time.
 
 		client := pb.NewPBFTClient(conn)
 
-		// Make the PerformTransaction gRPC call
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-
+		dataToDigest := ClientDigest{
+			Transaction: tx,
+			ViewNumber:  viewNumber,
+		}
+		digest := connection.CalculateDigest(dataToDigest)
 		pbftRequest := &pb.PbftRequest{
 			// Populate request fields as needed
 			Transaction: tx,
 			Timestamp:   timestamppb.Now(),
 			Client:      tx.SenderServer,
-			Digest:      connection.CalculateDigest(tx),
+			Digest:      digest,
 		}
+		// Make the PerformTransaction gRPC call
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
 
-		response, err := client.InitatePbft(ctx, pbftRequest)
+		response, err := client.InitiatePbft(ctx, pbftRequest)
 		if err != nil {
 			fmt.Println("Could not perform transaction:", err)
 			return
@@ -171,6 +181,33 @@ func sendToLeaderWithTimeout(tx *pb.Transaction, viewNumber int64, timeout time.
 	}
 }
 
+func updateNodeStatus(status string, nodeID string, viewNumber int64, state bool) error {
+	conn, err := connection.GetConnection(constants.Servers[viewNumber%7])
+	if err != nil {
+		// Wait until timeout is reached to trigger view change
+		fmt.Println("Connection failed; need to initiate view change:", err)
+		return // Exit the goroutine if connection fails
+	}
+	defer conn.Close()
+
+	client := pb.NewPBFTClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+
+	switch status {
+	case "Byzantine":
+		response, err := client.InitiatePbft(ctx, &pb.State{Success: state})
+		return setByzantineStatus(nodeID, isLive)
+	case "Active":
+		response, err := client.UpdateServerState(ctx, &pb.State{Success: state})
+		return setActiveStatus(nodeID, isLive)
+	default:
+		// If the status is unknown, return an error
+		return fmt.Errorf("unknown status type: %s", status)
+	}
+}
+
 func main() {
 	sets, err := parseCSV("test.csv")
 	if err != nil {
@@ -184,11 +221,19 @@ func main() {
 		// *****need to flush servers data
 		// rpc function to respective server to update servers state weather it is live/ dead
 		// rpc function to update all byzantite server to dead
+		for _, bNode : range set.byzantineNodes {
+			updateNodeStatus("Byzantine", bNode, client.viewNumber, true)
+		}
+		for _,activeNodes: range set.LiveServers {
+			updateNodeStatus("Active", bNode, client.viewNumber, true)
+		}
 		index := 0
 		for index < len(set.Transactions) {
 			tx := set.Transactions[index]
-			resp := sendToLeaderWithTimeout(tx, client.viewNumber, 100*time.Millisecond)
-
+			resp := sendToLeaderWithTimeout(tx, client.viewNumber, 10*time.Second)
+			if resp {
+				fmt.Printf("transaction from %s is success\n", tx.SenderServer)
+			}
 			if resp {
 				index++
 			}

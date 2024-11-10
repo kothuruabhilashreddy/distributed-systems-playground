@@ -1,16 +1,17 @@
 package connection
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"log"
 	"pbft/constants"
-	pb "pbft/proto"
 	"sync"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-var connections = make(map[string]*grpc.ClientConn)
 var mu sync.Mutex
 
 func GetConnection(serverID string) (*grpc.ClientConn, error) {
@@ -18,9 +19,9 @@ func GetConnection(serverID string) (*grpc.ClientConn, error) {
 	defer mu.Unlock()
 
 	// Check if connection already exists
-	if conn, ok := connections[serverID]; ok {
-		return conn, nil
-	}
+	// if conn, ok := connections[serverID]; ok {
+	// 	return conn, nil
+	// }
 
 	// Establish a new connection
 	serverAddr, exists := constants.ServerMap[serverID]
@@ -32,12 +33,26 @@ func GetConnection(serverID string) (*grpc.ClientConn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to server %s: %v", serverID, err)
 	}
-
+	fmt.Println("tried to make connection")
 	// Store connection in the map
-	connections[serverID] = conn
+	// connections[serverID] = conn
 	return conn, nil
 }
 
-func CalculateDigest(message *pb.Transaction) string {
-	return "hello"
+func CalculateDigest(message interface{}) []byte {
+	messageData, err := json.Marshal(message)
+	if err != nil {
+		log.Fatalf("Failed to marshal transaction data: %v", err)
+	}
+
+	// Calculate the SHA-256 hash of the transaction data
+	hash := sha256.New()
+	hash.Write(messageData)
+	digest := hash.Sum(nil)
+
+	return digest
+}
+
+func CalculateSignature(server string, digest string) string {
+	return "signature"
 }

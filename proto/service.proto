@@ -18,7 +18,7 @@ message pbftRequest {
     Transaction transaction = 1;
     google.protobuf.Timestamp timestamp = 2;
     string client = 3;
-    string digest = 4;
+    bytes digest = 4;
 }
 
 message pbftResponse {
@@ -28,22 +28,25 @@ message pbftResponse {
 message PrePrepareRequest {
     int64 view_number = 1;
     int64 seq_number = 2;
-    string digest = 3;
+    bytes digest = 3;
     Transaction transaction = 4;
+    bytes signature = 5;
 }
 
 message PrePrepareResponse {
     bool success = 1;
     int64 view_number = 2;
     int64 seq_number = 3;
-    string digest = 4;
+    bytes digest = 4;
     Transaction transaction = 5;
+    bytes signature = 6;
+    string serverID = 7;
 }
 
 message PrepareRequest {
     int64 view_number = 1;
     int64 seq_number = 2;
-    string digest = 3;
+    bytes digest = 3;
     repeated PrePrepareResponse prePrepareResponses = 4;
 }
 
@@ -51,15 +54,21 @@ message PrepareResponse {
     bool success = 1;
     int64 view_number = 2;
     int64 seq_number = 3;
-    string digest = 4;
+    bytes digest = 4;
     Transaction transaction = 5;
+    string serverID = 6;
+    bytes signature = 7;
 }
 
 message CommitRequest {
     int64 view_number = 1;
     int64 seq_number = 2;
-    string digest = 3;
+    bytes digest = 3;
     repeated PrepareResponse prepareResonses = 4;
+}
+
+message CommitResponse {
+    bool success = 1;
 }
 
 message State {
@@ -68,10 +77,10 @@ message State {
 
 
 service PBFT {
-    rpc initatePbft (pbftRequest) returns (pbftResponse);
+    rpc initiatePbft (pbftRequest) returns (pbftResponse);
     rpc PrePreparePhase (PrePrepareRequest) returns (PrePrepareResponse);
     rpc PreparePhase (PrepareRequest) returns (PrepareResponse);
-    rpc Commit (CommitRequest) returns (google.protobuf.Empty);
+    rpc Commit (CommitRequest) returns (CommitResponse);
 
     rpc UpdateServerState(State) returns (google.protobuf.Empty);
     rpc UpdateByzantineServer(State) returns (google.protobuf.Empty);
