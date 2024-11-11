@@ -182,14 +182,35 @@ func (s *pbftServer) PrePreparePhase(ctx context.Context, req *pb.PrePrepareRequ
 }
 
 func (s *pbftServer) PreparePhase(ctx context.Context, req *pb.PrepareRequest) (*pb.PrepareResponse, error) {
+	fmt.Println("Request for prepare phase")
 	if !s.px.isActive {
+		fmt.Println("Server is not active")
 		return nil, fmt.Errorf("server is not live")
 	}
 	if s.px.isByzantine {
+		fmt.Println("server is byzantine, waiting 10 seconds....")
 		time.Sleep(10 * time.Second)
 		return nil, fmt.Errorf("server is Byzantine")
 	}
+	fmt.Println("sent respnse true from prepare phase")
 	return &pb.PrepareResponse{
+		Success: true,
+	}, nil
+}
+
+func (s *pbftServer) Commit(ctx context.Context, req *pb.CommitRequest) (*pb.CommitResponse, error) {
+	fmt.Println("Request for commit phase")
+	if !s.px.isActive {
+		fmt.Println("Server is not active")
+		return nil, fmt.Errorf("server is not live")
+	}
+	if s.px.isByzantine {
+		fmt.Println("server is byzantine, waiting 10 seconds....")
+		time.Sleep(10 * time.Second)
+		return nil, fmt.Errorf("server is Byzantine")
+	}
+	fmt.Println("sent respnse true from prepare phase")
+	return &pb.CommitResponse{
 		Success: true,
 	}, nil
 }
@@ -212,6 +233,13 @@ func (s *pbftServer) InitiatePbft(ctx context.Context, req *pb.PbftRequest) (*pb
 	// Second Phase: Prepare
 	prepareResp, err := s.px.initiatePreparePhase(req)
 	if err != nil || !prepareResp.Success {
+		fmt.Println("Prepare phase failed.")
+		return &pb.PbftResponse{Success: false}, nil
+	}
+	fmt.Println("Prepare phase succeeded.")
+
+	commitResp, err := s.px.initiateCommitPhase(req)
+	if err != nil || !commitResp.Success {
 		fmt.Println("Prepare phase failed.")
 		return &pb.PbftResponse{Success: false}, nil
 	}
@@ -376,6 +404,7 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 		time.Sleep(10 * time.Second)
 		return nil, fmt.Errorf("server is Byzantine")
 	}
+	fmt.Println("enter prepare phase succesfully")
 
 	px.mu.Lock()
 	sequenceBlock := px.sequenceHash[px.currentSequenceNo]
@@ -456,7 +485,6 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 	}()
 
 	successCount := 0
-	peerResponses := make(map[string]bool) // Track unique PeerIDs for each response
 
 	for peerResp := range responseCh {
 		if peerResp == nil || !peerResp.Success {
@@ -464,25 +492,16 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 			continue
 		}
 
-		// Check for unique PeerID and verify the signature
-		if _, exists := peerResponses[peerResp.ServerID]; !exists {
-			// err := px.verifySignatureFromFile(peerResp.ServerID, peerResp.Digest, peerResp.Signature)
-			// if err != nil {
-			// 	fmt.Printf("Invalid signature from peer \n")
-			// 	continue
-			// }
-			// Register the unique, verified response
-			peerResponses[peerResp.ServerID] = true
-			successCount++
+		// fmt.Printf("Postive vote from %s in prepare phase \n", peerResp.ServerID)
+		successCount++
 
-			px.mu.Lock()
-			sequenceBlock := px.sequenceHash[peerResp.SeqNumber]
-			sequenceBlock.prepareResponses = append(sequenceBlock.prepareResponses, peerResp)
-			px.sequenceHash[peerResp.SeqNumber] = sequenceBlock
-			px.mu.Unlock()
-		}
+		px.mu.Lock()
+		sequenceBlock := px.sequenceHash[peerResp.SeqNumber]
+		sequenceBlock.prepareResponses = append(sequenceBlock.prepareResponses, peerResp)
+		px.sequenceHash[peerResp.SeqNumber] = sequenceBlock
+		px.mu.Unlock()
 	}
-	fmt.Println("success count:", successCount)
+	fmt.Println("success count prepare pahse:", successCount)
 	requiredCount := 2 * constants.F
 	if successCount >= requiredCount {
 		fmt.Println("Consensus achieved in PrePrepare phase.")
@@ -493,22 +512,108 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 	return &SuccessMessage{Success: false}, nil
 }
 
-// func (px *Server) initiateCommitPhase(req *pb.PrepareResponse) (*emptypb.Empty, error) {
-// 	if px.isActive {
-// 		return nil, fmt.Errorf("server is not live")
-// 	}
-// 	if px.isByzantine {
-// 		time.Sleep(10 * time.Second)
-// 		return nil, fmt.Errorf("server is Byzantine")
-// 	}
-// 	px.mu.Lock()
-// 	px.currentSequenceNo += 1
+func (px *Server) initiateCommitPhase(req *pb.PbftRequest) (*SuccessMessage, error) {
+	if px.isActive {
+		return nil, fmt.Errorf("server is not live")
+	}
+	if px.isByzantine {
+		time.Sleep(10 * time.Second)
+		return nil, fmt.Errorf("server is Byzantine")
+	}
+	fmt.Println("entered commit phase")
+	px.mu.Lock()
+	sequenceBlock := px.sequenceHash[px.currentSequenceNo]
+	sequenceBlock.status = "C"
+	px.sequenceHash[px.currentSequenceNo] = sequenceBlock
+	px.mu.Unlock()
 
-// 	response := &pb.PrePrepareResponse{
-// 		Success: true,
-// 	}
-// 	return response, nil
-// }
+	// Channel to gather responses
+	responseCh := make(chan *pb.CommitResponse, len(px.peers))
+	var wg sync.WaitGroup
+
+	for _, peer := range px.peers {
+		if peer == px.me {
+			// Leader node adds its own response directly
+			px.mu.Lock()
+			dataToDigest := &PrepareResponseDigest{
+				Transaction: req.Transaction,
+				ViewNumber:  px.currentView,
+				SequenceNo:  px.currentSequenceNo,
+				Success:     true,
+				ServerID:    px.me,
+			}
+			digest := connection.CalculateDigest(dataToDigest)
+			signature, err := px.signDigest(digest)
+			if err != nil {
+				fmt.Println("Signature creation failed")
+				return &SuccessMessage{Success: false}, fmt.Errorf("signature verification failed: %v", err)
+			}
+			selfLog := &pb.CommitResponse{
+				Success:     true,
+				ViewNumber:  px.currentView,
+				SeqNumber:   px.currentSequenceNo,
+				Digest:      digest,
+				Transaction: req.Transaction,
+				Signature:   signature,
+				ServerID:    px.me,
+			}
+			sequenceBlock := px.sequenceHash[px.currentSequenceNo]
+			sequenceBlock.commitResponses = append(sequenceBlock.commitResponses, selfLog)
+			px.mu.Unlock()
+			continue
+		}
+
+		wg.Add(1)
+		go func(peerServer string) {
+			defer wg.Done()
+			conn, err := connection.GetConnection(peerServer)
+			if err != nil {
+				fmt.Printf("Error connecting to peer %s: %v\n", peerServer, err)
+				responseCh <- nil
+				return
+			}
+			defer conn.Close()
+
+			client := pb.NewPBFTClient(conn)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+
+			commitRequest := &pb.CommitRequest{
+				ViewNumber:      px.currentView,
+				SeqNumber:       px.currentSequenceNo,
+				PrepareResonses: px.sequenceHash[px.currentSequenceNo].prepareResponses,
+			}
+
+			peerResp, err := client.Commit(ctx, commitRequest)
+			if err != nil || !peerResp.Success {
+				fmt.Printf("Failed to receive Prepare response from peer %s: %v\n", peerServer, err)
+				responseCh <- nil
+				return
+			}
+			responseCh <- peerResp
+		}(peer)
+	}
+
+	go func() {
+		wg.Wait()
+		close(responseCh)
+	}()
+
+	for peerResp := range responseCh {
+		if peerResp == nil || !peerResp.Success {
+			fmt.Println("not success response")
+			continue
+		}
+		px.mu.Lock()
+		sequenceBlock := px.sequenceHash[peerResp.SeqNumber]
+		sequenceBlock.commitResponses = append(sequenceBlock.commitResponses, peerResp)
+		px.sequenceHash[peerResp.SeqNumber] = sequenceBlock
+		px.mu.Unlock()
+	}
+
+	fmt.Println("Commit phase done.")
+	return &SuccessMessage{Success: false}, nil
+}
 
 func (s *Server) signDigest(digest []byte) ([]byte, error) {
 	hashed := sha256.Sum256(digest) // Hash the digest (ensure it's consistent)

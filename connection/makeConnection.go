@@ -33,7 +33,6 @@ func GetConnection(serverID string) (*grpc.ClientConn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to server %s: %v", serverID, err)
 	}
-	fmt.Println("tried to make connection")
 	// Store connection in the map
 	// connections[serverID] = conn
 	return conn, nil

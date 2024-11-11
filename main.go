@@ -181,12 +181,12 @@ func sendToLeaderWithTimeout(tx *pb.Transaction, viewNumber int64, timeout time.
 	}
 }
 
-func updateNodeStatus(status string, nodeID string, viewNumber int64, state bool) error {
-	conn, err := connection.GetConnection(constants.Servers[viewNumber%7])
+func updateNodeStatus(status string, nodeID string, state bool) error {
+	conn, err := connection.GetConnection(nodeID)
 	if err != nil {
 		// Wait until timeout is reached to trigger view change
 		fmt.Println("Connection failed; need to initiate view change:", err)
-		return // Exit the goroutine if connection fails
+		return err // Exit the goroutine if connection fails
 	}
 	defer conn.Close()
 
@@ -194,16 +194,14 @@ func updateNodeStatus(status string, nodeID string, viewNumber int64, state bool
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-
 	switch status {
 	case "Byzantine":
-		response, err := client.InitiatePbft(ctx, &pb.State{Success: state})
-		return setByzantineStatus(nodeID, isLive)
+		client.UpdateByzantineServer(ctx, &pb.State{State: state})
+		return nil
 	case "Active":
-		response, err := client.UpdateServerState(ctx, &pb.State{Success: state})
-		return setActiveStatus(nodeID, isLive)
+		client.UpdateServerState(ctx, &pb.State{State: state})
+		return nil
 	default:
-		// If the status is unknown, return an error
 		return fmt.Errorf("unknown status type: %s", status)
 	}
 }
@@ -221,11 +219,11 @@ func main() {
 		// *****need to flush servers data
 		// rpc function to respective server to update servers state weather it is live/ dead
 		// rpc function to update all byzantite server to dead
-		for _, bNode : range set.byzantineNodes {
-			updateNodeStatus("Byzantine", bNode, client.viewNumber, true)
+		for _, bNode := range set.ByzantineNodes {
+			updateNodeStatus("Byzantine", bNode, true)
 		}
-		for _,activeNodes: range set.LiveServers {
-			updateNodeStatus("Active", bNode, client.viewNumber, true)
+		for _, activeNode := range set.LiveServers {
+			updateNodeStatus("Active", activeNode, true)
 		}
 		index := 0
 		for index < len(set.Transactions) {
@@ -236,6 +234,8 @@ func main() {
 			}
 			if resp {
 				index++
+			} else {
+				time.Sleep(20 * time.Second)
 			}
 		}
 	}
