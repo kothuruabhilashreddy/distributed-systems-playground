@@ -8,9 +8,12 @@ var ServerMap = map[string]string{
 	"S5": "localhost:5005",
 	"S6": "localhost:5006",
 	"S7": "localhost:5007",
+	"C":  "localhost:5008",
 }
 
 var Servers = []string{"S1", "S2", "S3", "S4", "S5", "S6", "S7"}
+
+var Clients = []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"}
 
 var InitialBalance = 10
 

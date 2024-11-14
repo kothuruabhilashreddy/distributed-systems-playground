@@ -2,17 +2,28 @@ package main
 
 import (
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/csv"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"os"
 	"pbft/connection"
 	"pbft/constants"
 	pb "pbft/proto"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -20,6 +31,11 @@ type Set struct {
 	Transactions   []*pb.Transaction
 	LiveServers    []string
 	ByzantineNodes []string
+}
+
+type pbftServer struct {
+	pb.UnimplementedPBFTServer
+	cx *Client
 }
 
 func parseCSV(filename string) ([]Set, error) {
@@ -89,11 +105,6 @@ func parseList(s string) []string {
 	return items
 }
 
-// func parseInt(s string) int {
-// 	n, _ := strconv.Atoi(s)
-// 	return n
-// }
-
 func parseInt64(s string) int64 {
 	n, _ := strconv.ParseInt(s, 10, 64)
 	return n
@@ -110,24 +121,204 @@ func Make(set Set) *Client {
 }
 
 type Client struct {
-	viewNumber     int64
-	transactions   []*pb.Transaction
-	byzantineNodes []string
-	liveServers    []string
+	viewNumber           int64
+	transactions         []*pb.Transaction
+	byzantineNodes       []string
+	liveServers          []string
+	currentTransaction   *pb.Transaction
+	transactionTimeStamp *timestamppb.Timestamp
+	privateKey           *rsa.PrivateKey
 }
 
 type ClientDigest struct {
 	Transaction *pb.Transaction
+	Timestamp   *timestamppb.Timestamp
+	Client      string
 	ViewNumber  int64
 }
 
-func sendToLeaderWithTimeout(tx *pb.Transaction, viewNumber int64, timeout time.Duration) bool {
+type Success struct {
+	success bool
+}
+
+func initializePbftClient(port string, c *Client) bool {
+	fmt.Println("trying to connect to the server")
+	grpcServer := grpc.NewServer()
+	pb.RegisterPBFTServer(grpcServer, &pbftServer{cx: c})
+	lis, err := net.Listen("tcp", port)
+
+	if err != nil {
+		log.Fatalf("failed to listen: %v", err)
+		return false
+	}
+	fmt.Printf("Server is listening on port %s\n", port)
+	go func() {
+		if err := grpcServer.Serve(lis); err != nil {
+			log.Fatalf("failed to serve: %v", err)
+		}
+	}()
+	return true
+}
+
+func signRequest(digest []byte, privateKey *rsa.PrivateKey) ([]byte, error) {
+	hashed := sha256.Sum256(digest) // Hash the digest (ensure it's consistent)
+	return rsa.SignPKCS1v15(rand.Reader, privateKey, crypto.SHA256, hashed[:])
+}
+
+func (s *pbftServer) SubscribeViewChange(ctx context.Context, req *pb.PbftRequest) (*emptypb.Empty, error) {
+	s.cx.viewNumber = req.ViewNumber
+	return nil, nil
+}
+
+func (c *Client) notifyReplicasofFailure() {
+	var wg sync.WaitGroup
+	// timeoutCh := time.After(5 * time.Second)
+	// successCount := 1
+	for _, node := range constants.Servers {
+		if node == constants.Servers[c.viewNumber%7] {
+			continue
+		}
+		wg.Add(1)
+		go func(peerServer string) {
+			defer wg.Done()
+			conn, err := connection.GetConnection(peerServer)
+			if err != nil {
+				fmt.Printf("Error connecting to peer %s: %v\n", peerServer, err)
+				return
+			}
+			defer conn.Close()
+
+			client := pb.NewPBFTClient(conn)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+
+			request := &pb.PbftRequest{
+				Transaction: c.currentTransaction,
+				ViewNumber:  c.viewNumber,
+				Timestamp:   c.transactionTimeStamp,
+			}
+
+			client.InitiateRelay(ctx, request)
+		}(node)
+	}
+
+	go func() {
+		wg.Wait()
+	}()
+
+	// for {
+	// 	select {
+	// 	case peerResp, ok := <-responseCh:
+	// 		if !ok {
+	// 			requiredCount := 2*constants.F + 1
+	// 			if successCount >= requiredCount {
+	// 				fmt.Println("Consensus achieved for view change")
+	// 				return &pb.RelayResp{Success: true, ViewNumber: peerResp.ViewNumber}, nil
+	// 			}
+	// 			fmt.Println("Consensus not achieved for view change")
+	// 			return &pb.RelayResp{Success: false}, nil
+	// 		}
+	// 		if peerResp == nil || !peerResp.Success {
+	// 			continue
+	// 		} else {
+	// 			successCount++
+	// 			requiredCount := 2*constants.F + 1
+	// 			if successCount >= requiredCount {
+	// 				fmt.Println("Consensus achieved in Prepare phase")
+	// 				return &pb.RelayResp{Success: true, ViewNumber: peerResp.ViewNumber}, nil
+	// 			}
+	// 		}
+
+	// 	case <-timeoutCh:
+	// 		fmt.Println("Prepare phase timed out")
+	// 		return &pb.RelayResp{Success: false}, nil
+	// 	}
+	// }
+}
+
+func savePrivateKeyToFile(fileName string, privateKey *rsa.PrivateKey) error {
+	// Open or create the file to store the private key
+	file, err := os.Create(fileName)
+	if err != nil {
+		return fmt.Errorf("failed to create private key file: %v", err)
+	}
+	defer file.Close()
+
+	// Marshal the private key into DER format
+	privBytes := x509.MarshalPKCS1PrivateKey(privateKey)
+
+	// Write the private key to the file in PEM format
+	err = pem.Encode(file, &pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: privBytes,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to write private key to file: %v", err)
+	}
+
+	return nil
+}
+
+func savePublicKeyToFile(fileName string, publicKey *rsa.PublicKey) error {
+	publicKeyFile, err := os.Create(fileName)
+	if err != nil {
+		return fmt.Errorf("error creating public key file: %v", err)
+	}
+	defer publicKeyFile.Close()
+
+	// Marshal public key to PEM format
+	pubASN1, err := x509.MarshalPKIXPublicKey(publicKey)
+	if err != nil {
+		return fmt.Errorf("error marshaling public key: %v", err)
+	}
+
+	// Write the public key in PEM format to the file
+	err = pem.Encode(publicKeyFile, &pem.Block{Type: "PUBLIC KEY", Bytes: pubASN1})
+	if err != nil {
+		return fmt.Errorf("error writing public key to file: %v", err)
+	}
+	return nil
+}
+
+func GenerateKeyPair(bits int, serverName string) (*rsa.PrivateKey, error) {
+	// Generate the key pair
+	privateKey, err := rsa.GenerateKey(rand.Reader, bits)
+	if err != nil {
+		return nil, fmt.Errorf("error generating key pair: %v", err)
+	}
+
+	publicKey := &privateKey.PublicKey
+
+	// Save private key to file securely
+	privateKeyFileName := fmt.Sprintf("%s_private_key.pem", serverName)
+	err = os.Remove(privateKeyFileName)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("failed to remove private key file: %v", err)
+	}
+	err = savePrivateKeyToFile(privateKeyFileName, privateKey)
+	if err != nil {
+		return nil, err
+	}
+
+	// Save the public key to the public keys file
+	publicKeyFileName := fmt.Sprintf("%s_public_key.pem", serverName)
+	err = os.Remove(publicKeyFileName)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("failed to remove public key file: %v", err)
+	}
+	err = savePublicKeyToFile(publicKeyFileName, publicKey)
+	if err != nil {
+		return nil, err
+	}
+
+	return privateKey, nil
+}
+
+func (c *Client) sendToLeaderWithTimeout(timeout time.Duration) bool {
 	serverRespCh := make(chan *pb.PbftResponse)
 	var res *pb.PbftResponse // Declare the result variable here
-	fmt.Printf("Received new transaction %s -> %s = %d with leader %s\n", tx.SenderServer, tx.ReceiverServer, tx.Amount, constants.Servers[viewNumber%7])
 	go func() {
-		conn, err := connection.GetConnection(constants.Servers[viewNumber%7])
-		fmt.Printf("inside go %s -> %s = %d with leader %s\n", tx.SenderServer, tx.ReceiverServer, tx.Amount, constants.Servers[viewNumber%7])
+		conn, err := connection.GetConnection(constants.Servers[c.viewNumber%7])
 		if err != nil {
 			// Wait until timeout is reached to trigger view change
 			fmt.Println("Connection failed; need to initiate view change:", err)
@@ -138,16 +329,26 @@ func sendToLeaderWithTimeout(tx *pb.Transaction, viewNumber int64, timeout time.
 		client := pb.NewPBFTClient(conn)
 
 		dataToDigest := ClientDigest{
-			Transaction: tx,
-			ViewNumber:  viewNumber,
+			Transaction: c.currentTransaction,
+			Timestamp:   c.transactionTimeStamp,
+			Client:      c.currentTransaction.SenderServer,
+			ViewNumber:  c.viewNumber,
 		}
 		digest := connection.CalculateDigest(dataToDigest)
+		signature, err := signRequest(digest, c.privateKey)
+		if err != nil {
+			fmt.Println("Error signing request:", err)
+			return
+		}
+
 		pbftRequest := &pb.PbftRequest{
 			// Populate request fields as needed
-			Transaction: tx,
-			Timestamp:   timestamppb.Now(),
-			Client:      tx.SenderServer,
+			Transaction: c.currentTransaction,
+			Timestamp:   c.transactionTimeStamp,
+			Client:      c.currentTransaction.SenderServer,
 			Digest:      digest,
+			Signature:   signature,
+			ViewNumber:  c.viewNumber,
 		}
 		// Make the PerformTransaction gRPC call
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -165,18 +366,14 @@ func sendToLeaderWithTimeout(tx *pb.Transaction, viewNumber int64, timeout time.
 
 	select {
 	case res = <-serverRespCh:
-		fmt.Printf("Received response for transaction %s -> %s = %d\n", tx.SenderServer, tx.ReceiverServer, tx.Amount)
 		if res.Success {
 			return true
 		}
-		// ****** server is failed clearly because of some reason
+		// ****** server is failed clearly because of insuffcient balance
 		return false
 
 	case <-time.After(timeout):
 		// *********  Timeout, initiating view change
-		fmt.Printf("Timeout for transaction %s -> %s = %d. Taking alternate action.\n", tx.SenderServer, tx.ReceiverServer, tx.Amount)
-		fmt.Println("View change call initiated from client to all servers...")
-		// ******* Call for a view change for all the servers ****/
 		return false
 	}
 }
@@ -206,8 +403,29 @@ func updateNodeStatus(status string, nodeID string, state bool) error {
 	}
 }
 
+func flushServerData(server string) {
+	fmt.Println("Flushing Data.....")
+	conn, err := connection.GetConnection(server)
+	if err != nil {
+		// Wait until timeout is reached to trigger view change
+		fmt.Println("Flushing server data failed", err)
+		return
+	}
+	defer conn.Close()
+
+	client := pb.NewPBFTClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client.FlushServerData(ctx, &emptypb.Empty{})
+}
+
 func main() {
 	sets, err := parseCSV("test.csv")
+	if err != nil {
+		fmt.Println("Error:", err)
+		return
+	}
+	clientPrivateKey, err := GenerateKeyPair(2048, "C")
 	if err != nil {
 		fmt.Println("Error:", err)
 		return
@@ -215,10 +433,13 @@ func main() {
 	for _, set := range sets {
 		// flushing data at client side and servere side need to done
 		client := Make(set)
-		fmt.Println(client.viewNumber)
-		// *****need to flush servers data
-		// rpc function to respective server to update servers state weather it is live/ dead
-		// rpc function to update all byzantite server to dead
+		client.privateKey = clientPrivateKey
+		go func() {
+			initializePbftClient("localhost:5008", client)
+		}()
+		for _, server := range constants.Servers {
+			flushServerData(server)
+		}
 		for _, bNode := range set.ByzantineNodes {
 			updateNodeStatus("Byzantine", bNode, true)
 		}
@@ -228,14 +449,31 @@ func main() {
 		index := 0
 		for index < len(set.Transactions) {
 			tx := set.Transactions[index]
-			resp := sendToLeaderWithTimeout(tx, client.viewNumber, 10*time.Second)
+			client.currentTransaction = tx
+			client.transactionTimeStamp = timestamppb.Now()
+			resp := client.sendToLeaderWithTimeout(10 * time.Second)
 			if resp {
 				fmt.Printf("transaction from %s is success\n", tx.SenderServer)
-			}
-			if resp {
 				index++
 			} else {
-				time.Sleep(20 * time.Second)
+				fmt.Println("View change call initiated from client to all servers...")
+				count := constants.F
+				oldView := client.viewNumber
+				i := 0
+				for i = 1; i <= count; i++ {
+					fmt.Println("Notifying all clients for view change, current view:", client.viewNumber, "tx:", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
+					client.notifyReplicasofFailure()
+					fmt.Println("Sleeping for 5 seconds...")
+					time.Sleep(5 * time.Second)
+					fmt.Println("Awake after sleep.")
+					if oldView < client.viewNumber {
+						break
+					}
+				}
+				if i > count {
+					println("More Failure Nodes found...")
+					index++
+				}
 			}
 		}
 	}

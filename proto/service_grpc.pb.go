@@ -26,6 +26,13 @@ const (
 	PBFT_Commit_FullMethodName                = "/pbft.PBFT/Commit"
 	PBFT_UpdateServerState_FullMethodName     = "/pbft.PBFT/UpdateServerState"
 	PBFT_UpdateByzantineServer_FullMethodName = "/pbft.PBFT/UpdateByzantineServer"
+	PBFT_DisplayServerState_FullMethodName    = "/pbft.PBFT/displayServerState"
+	PBFT_CheckClientsBalance_FullMethodName   = "/pbft.PBFT/checkClientsBalance"
+	PBFT_ViewChange_FullMethodName            = "/pbft.PBFT/ViewChange"
+	PBFT_NewView_FullMethodName               = "/pbft.PBFT/NewView"
+	PBFT_InitiateRelay_FullMethodName         = "/pbft.PBFT/InitiateRelay"
+	PBFT_FlushServerData_FullMethodName       = "/pbft.PBFT/flushServerData"
+	PBFT_SubscribeViewChange_FullMethodName   = "/pbft.PBFT/SubscribeViewChange"
 )
 
 // PBFTClient is the client API for PBFT service.
@@ -38,6 +45,13 @@ type PBFTClient interface {
 	Commit(ctx context.Context, in *CommitRequest, opts ...grpc.CallOption) (*CommitResponse, error)
 	UpdateServerState(ctx context.Context, in *State, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	UpdateByzantineServer(ctx context.Context, in *State, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	DisplayServerState(ctx context.Context, in *Server, opts ...grpc.CallOption) (*SequenceBlock, error)
+	CheckClientsBalance(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ClientsBalance, error)
+	ViewChange(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	NewView(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	InitiateRelay(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	FlushServerData(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	SubscribeViewChange(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 }
 
 type pBFTClient struct {
@@ -108,6 +122,76 @@ func (c *pBFTClient) UpdateByzantineServer(ctx context.Context, in *State, opts 
 	return out, nil
 }
 
+func (c *pBFTClient) DisplayServerState(ctx context.Context, in *Server, opts ...grpc.CallOption) (*SequenceBlock, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SequenceBlock)
+	err := c.cc.Invoke(ctx, PBFT_DisplayServerState_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *pBFTClient) CheckClientsBalance(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ClientsBalance, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClientsBalance)
+	err := c.cc.Invoke(ctx, PBFT_CheckClientsBalance_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *pBFTClient) ViewChange(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, PBFT_ViewChange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *pBFTClient) NewView(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, PBFT_NewView_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *pBFTClient) InitiateRelay(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, PBFT_InitiateRelay_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *pBFTClient) FlushServerData(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, PBFT_FlushServerData_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *pBFTClient) SubscribeViewChange(ctx context.Context, in *PbftRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, PBFT_SubscribeViewChange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PBFTServer is the server API for PBFT service.
 // All implementations must embed UnimplementedPBFTServer
 // for forward compatibility.
@@ -118,6 +202,13 @@ type PBFTServer interface {
 	Commit(context.Context, *CommitRequest) (*CommitResponse, error)
 	UpdateServerState(context.Context, *State) (*emptypb.Empty, error)
 	UpdateByzantineServer(context.Context, *State) (*emptypb.Empty, error)
+	DisplayServerState(context.Context, *Server) (*SequenceBlock, error)
+	CheckClientsBalance(context.Context, *emptypb.Empty) (*ClientsBalance, error)
+	ViewChange(context.Context, *PbftRequest) (*emptypb.Empty, error)
+	NewView(context.Context, *PbftRequest) (*emptypb.Empty, error)
+	InitiateRelay(context.Context, *PbftRequest) (*emptypb.Empty, error)
+	FlushServerData(context.Context, *emptypb.Empty) (*emptypb.Empty, error)
+	SubscribeViewChange(context.Context, *PbftRequest) (*emptypb.Empty, error)
 	mustEmbedUnimplementedPBFTServer()
 }
 
@@ -145,6 +236,27 @@ func (UnimplementedPBFTServer) UpdateServerState(context.Context, *State) (*empt
 }
 func (UnimplementedPBFTServer) UpdateByzantineServer(context.Context, *State) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateByzantineServer not implemented")
+}
+func (UnimplementedPBFTServer) DisplayServerState(context.Context, *Server) (*SequenceBlock, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DisplayServerState not implemented")
+}
+func (UnimplementedPBFTServer) CheckClientsBalance(context.Context, *emptypb.Empty) (*ClientsBalance, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CheckClientsBalance not implemented")
+}
+func (UnimplementedPBFTServer) ViewChange(context.Context, *PbftRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ViewChange not implemented")
+}
+func (UnimplementedPBFTServer) NewView(context.Context, *PbftRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method NewView not implemented")
+}
+func (UnimplementedPBFTServer) InitiateRelay(context.Context, *PbftRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method InitiateRelay not implemented")
+}
+func (UnimplementedPBFTServer) FlushServerData(context.Context, *emptypb.Empty) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method FlushServerData not implemented")
+}
+func (UnimplementedPBFTServer) SubscribeViewChange(context.Context, *PbftRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SubscribeViewChange not implemented")
 }
 func (UnimplementedPBFTServer) mustEmbedUnimplementedPBFTServer() {}
 func (UnimplementedPBFTServer) testEmbeddedByValue()              {}
@@ -275,6 +387,132 @@ func _PBFT_UpdateByzantineServer_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PBFT_DisplayServerState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Server)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PBFTServer).DisplayServerState(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PBFT_DisplayServerState_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PBFTServer).DisplayServerState(ctx, req.(*Server))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PBFT_CheckClientsBalance_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(emptypb.Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PBFTServer).CheckClientsBalance(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PBFT_CheckClientsBalance_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PBFTServer).CheckClientsBalance(ctx, req.(*emptypb.Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PBFT_ViewChange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PbftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PBFTServer).ViewChange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PBFT_ViewChange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PBFTServer).ViewChange(ctx, req.(*PbftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PBFT_NewView_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PbftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PBFTServer).NewView(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PBFT_NewView_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PBFTServer).NewView(ctx, req.(*PbftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PBFT_InitiateRelay_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PbftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PBFTServer).InitiateRelay(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PBFT_InitiateRelay_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PBFTServer).InitiateRelay(ctx, req.(*PbftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PBFT_FlushServerData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(emptypb.Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PBFTServer).FlushServerData(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PBFT_FlushServerData_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PBFTServer).FlushServerData(ctx, req.(*emptypb.Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PBFT_SubscribeViewChange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PbftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PBFTServer).SubscribeViewChange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PBFT_SubscribeViewChange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PBFTServer).SubscribeViewChange(ctx, req.(*PbftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PBFT_ServiceDesc is the grpc.ServiceDesc for PBFT service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -305,6 +543,34 @@ var PBFT_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateByzantineServer",
 			Handler:    _PBFT_UpdateByzantineServer_Handler,
+		},
+		{
+			MethodName: "displayServerState",
+			Handler:    _PBFT_DisplayServerState_Handler,
+		},
+		{
+			MethodName: "checkClientsBalance",
+			Handler:    _PBFT_CheckClientsBalance_Handler,
+		},
+		{
+			MethodName: "ViewChange",
+			Handler:    _PBFT_ViewChange_Handler,
+		},
+		{
+			MethodName: "NewView",
+			Handler:    _PBFT_NewView_Handler,
+		},
+		{
+			MethodName: "InitiateRelay",
+			Handler:    _PBFT_InitiateRelay_Handler,
+		},
+		{
+			MethodName: "flushServerData",
+			Handler:    _PBFT_FlushServerData_Handler,
+		},
+		{
+			MethodName: "SubscribeViewChange",
+			Handler:    _PBFT_SubscribeViewChange_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
