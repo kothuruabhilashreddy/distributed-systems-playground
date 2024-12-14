@@ -3,99 +3,340 @@ package main
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-
-	"github.com/F24-CSE535/2pc-kothuruabhilashreddy/internal/shard"
+	"github.com/F24-CSE535/2pc-kothuruabhilashreddy/internal/network"
+	tpp "github.com/F24-CSE535/2pc-kothuruabhilashreddy/internal/proto"
 	"github.com/F24-CSE535/2pc-kothuruabhilashreddy/types"
 )
 
-func initiateTransaction(tx types.Transaction, address string, wg *sync.WaitGroup) {
-	// mu.Lock()
-	// defer mu.Unlock()
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+// Update the node live status
+func updateNodeStatus(status string, nodeAdd string, state bool) error {
+	conn, err := network.GetConnection(nodeAdd)
 	if err != nil {
-		log.Fatalf("Did not connect to server %s: %v", tx.Sender, err)
+		// Wait until timeout is reached to trigger view change
+		fmt.Println("Connection failed; need to initiate view change:", err)
+		return err // Exit the goroutine if connection fails
 	}
 	defer conn.Close()
 
-	// Create the gRPC client
-	client := pb.NewPaxosServiceClient(conn)
-
-	if err != nil {
-		return
-	}
-	// Prepare the transaction request
-	req := &pb.TransactionRequest{
-		TransactionId:  getUniqueTransactionID(),
-		SenderServer:   tx.FromServer,
-		ReceiverServer: tx.ToServer,
-		Amount:         tx.Amount, // Define a helper to convert string to float
-	}
-
-	// Make the PerformTransaction gRPC call
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	client := tpp.NewTwoPhaseProtoClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
 
-	res, err := client.PerformTransaction(ctx, req)
-	if err != nil {
-		log.Fatalf("Could not perform transaction: %v", err)
-	}
-
-	// Handle the response
-	if res.Success {
-		// fmt.Printf("Transaction from %s to %s of amount %d was successful\n", tx.FromServer, tx.ToServer, tx.Amount)
-		// fmt.Printf("%s \n", res.Message)
-	} else {
-		fmt.Printf("Transaction from %s to %s failed: %s\n", tx.FromServer, tx.ToServer, res.Message)
+	switch status {
+	case "Byzantine":
+		return nil
+	case "Active":
+		client.UpdateServerState(ctx, &tpp.State{State: state})
+		return nil
+	default:
+		return fmt.Errorf("unknown status type: %s", status)
 	}
 }
 
-func main() {
+// Create the clustered server map with peer info
+func createClusteredServerMap(numClusters, numServersPerCluster, basePort int) (map[string]map[string]string, map[string]string) {
+	clusteredServerMap := make(map[string]map[string]string)
+	serverAddressMap := make(map[string]string)
 
+	for i := 0; i < numClusters; i++ {
+		clusterName := fmt.Sprintf("C%d", i+1)
+		servers := make(map[string]string)
+		for j := 0; j < numServersPerCluster; j++ {
+			serverName := fmt.Sprintf("S%d", i*numServersPerCluster+j+1)
+			serverAddress := fmt.Sprintf("localhost:%d", basePort+i*numServersPerCluster+j)
+			servers[serverName] = serverAddress
+			serverAddressMap[serverName] = serverAddress
+		}
+		clusteredServerMap[clusterName] = servers
+	}
+	return clusteredServerMap, serverAddressMap
+}
+
+func initiatePaxosTransaction(trx types.Transaction, address []string, senderCluster map[string]string, receiverCluster map[string]string, isCrossShard bool) (res bool, err error) {
+	fmt.Println("Paxos call initiated")
+	if !isCrossShard {
+		conn, err := network.GetConnection(address[0])
+		if err != nil {
+			fmt.Println("Connection failed; need to initiate view change:", err)
+			return false, err
+		}
+		defer conn.Close()
+		client := tpp.NewTwoPhaseProtoClient(conn)
+
+		req := &tpp.TransactionRequest{
+			Sender:       trx.Sender,
+			Receiver:     trx.Receiver,
+			Amount:       trx.Amount,
+			IsCrossShard: isCrossShard,
+		}
+
+		// Make the PerformTransaction gRPC call
+		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+		defer cancel()
+
+		res, err := client.PerformTransaction(ctx, req)
+		if err != nil {
+			log.Fatalf("Could not perform transaction: %v", err)
+			return false, err
+		}
+
+		// Handle the response
+		if res.Success {
+			return true, nil
+		}
+	} else {
+		conn1, err1 := network.GetConnection(address[0])
+		conn2, err2 := network.GetConnection(address[1])
+		if err1 != nil || err2 != nil {
+			fmt.Println("Connection failed; need to initiate view change:", err)
+			return false, err
+		}
+		defer conn1.Close()
+		defer conn2.Close()
+		client1 := tpp.NewTwoPhaseProtoClient(conn1)
+		client2 := tpp.NewTwoPhaseProtoClient(conn2)
+
+		req := &tpp.TransactionRequest{
+			Sender:       trx.Sender,
+			Receiver:     trx.Receiver,
+			Amount:       trx.Amount,
+			IsCrossShard: isCrossShard,
+		}
+
+		// Make the PerformTransaction gRPC call
+		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+		defer cancel()
+
+		res1, err1 := client1.PerformTransaction(ctx, req)
+		res2, err2 := client2.PerformTransaction(ctx, req)
+		if err1 != nil || err2 != nil {
+			log.Fatalf("Could not perform transaction: %v", err)
+			return false, err
+		}
+
+		// Handle the response
+		if res1.Success && res2.Success {
+			// commit call from client ******* Need to develop
+			// pass transaction
+			for _, serAdd := range senderCluster {
+				conn, err := network.GetConnection(serAdd)
+				if err != nil {
+					fmt.Println("Connection failed; need to initiate view change:", err)
+					return false, err
+				}
+				defer conn.Close()
+				client := tpp.NewTwoPhaseProtoClient(conn)
+				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+				defer cancel()
+				client.ClientCommit(ctx, &tpp.CommitState{
+					State:         true,
+					BallotNumber:  res1.BallotNumber,
+					Accept_Server: res1.AcceptServer,
+				})
+			}
+			for _, serAdd := range receiverCluster {
+				conn, err := network.GetConnection(serAdd)
+				if err != nil {
+					fmt.Println("Connection failed; need to initiate view change:", err)
+					return false, err
+				}
+				defer conn.Close()
+				client := tpp.NewTwoPhaseProtoClient(conn)
+				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+				defer cancel()
+				client.ClientCommit(ctx, &tpp.CommitState{
+					State:         true,
+					BallotNumber:  res2.BallotNumber,
+					Accept_Server: res2.AcceptServer,
+				})
+			}
+			return true, nil
+		} else {
+			for _, serAdd := range senderCluster {
+				conn, err := network.GetConnection(serAdd)
+				if err != nil {
+					fmt.Println("Connection failed; need to initiate view change:", err)
+					return false, err
+				}
+				defer conn.Close()
+				client := tpp.NewTwoPhaseProtoClient(conn)
+				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+				defer cancel()
+				client.ClientCommit(ctx, &tpp.CommitState{
+					State:         false,
+					BallotNumber:  res1.BallotNumber,
+					Accept_Server: res1.AcceptServer,
+				})
+			}
+			for _, serAdd := range senderCluster {
+				conn, err := network.GetConnection(serAdd)
+				if err != nil {
+					fmt.Println("Connection failed; need to initiate view change:", err)
+					return false, err
+				}
+				defer conn.Close()
+				client := tpp.NewTwoPhaseProtoClient(conn)
+				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+				defer cancel()
+				client.ClientCommit(ctx, &tpp.CommitState{
+					State:         false,
+					BallotNumber:  res2.BallotNumber,
+					Accept_Server: res2.AcceptServer,
+				})
+			}
+		}
+	}
+	return false, nil
+
+}
+
+func main() {
 	numClusters, clusterSize, err := getClusterConfig()
 	if err != nil {
 		log.Fatalf("Error in input: %v\n", err)
 	}
 
-	err = shard.InitClusters(numClusters, clusterSize)
-	if err != nil {
-		log.Fatalf("Error initializing clusters: %v\n", err)
-	}
 	sets, err := parseCSV("test.csv")
 	if err != nil {
 		fmt.Println("Error:", err)
 		return
 	}
+	basePort := 8000
+
+	// Create the clustered server map
+	clusteredServerMap, serverAddressMap := createClusteredServerMap(numClusters, clusterSize, basePort)
+
+	// Iterate through clusters and start each server
+	for cluster, servers := range clusteredServerMap {
+		// Collect peers for this cluster
+		peers := []string{}
+		for _, serverAddress := range servers {
+			peers = append(peers, serverAddress)
+		}
+
+		for serverName, address := range servers {
+			peerData, err := json.Marshal(peers)
+			if err != nil {
+				fmt.Println("error while converting to json")
+			}
+
+			cmd := exec.Command("cmd", "/C", "start", "cmd", "/K",
+				fmt.Sprintf("cd /d %s && timeout /t 1 && go run ../server/main.go %s %s %s %s",
+					"C:\\Users\\kothu\\OneDrive\\Documents\\golang\\2pc-kothuruabhilashreddy\\cmd\\server",
+					serverName, address, cluster, string(peerData)))
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
+
+			if err := cmd.Start(); err != nil {
+				fmt.Printf("Failed to start server %s: %v\n", serverName, err)
+				continue
+			}
+
+			fmt.Printf("Server %s in %s started at %s\n", serverName, cluster, address)
+		}
+
+	}
+	time.Sleep(10 * time.Second)
 	var wg sync.WaitGroup
-	for _, set := range sets {
-		// for _, server := se
-		for _, trx := range set.Transactions {
-			wg.Add(1)
-			go func(trx types.Transaction, LiveServers []string, ContactNodes []string) {
-				//need to implement
-				defer wg.Done()
-				SenderShard := shard.Servers[trx.Sender].ClusterID
-				ReceiverShard := shard.Servers[trx.Receiver].ClusterID
-				if SenderShard == ReceiverShard {
-					ContactNode, _ := strconv.Atoi(strings.TrimPrefix(SenderShard, "C"))
-					address := fmt.Sprintf(":%s", shard.Servers[ContactNodes[ContactNode]].Port)
-					initiateTransaction(trx, address, &wg)
+	var length = len(sets)
+	var idx = 0
+	for {
+		fmt.Println("Select option")
+		fmt.Println("1. Proceed next set of transactions")
+		fmt.Println("2. Get balance")
+		fmt.Println("Select option")
+		fmt.Println("0. Exit")
+
+		// Read user input
+		var input string
+		fmt.Scanln(&input)
+
+		// Convert input to integer
+		num, err := strconv.Atoi(input)
+		if err != nil {
+			fmt.Println("Invalid input. Please enter a valid integer.")
+			continue
+		}
+
+		// Switch case based on the input number
+		switch num {
+		case 1:
+			// updating server state
+			if idx >= length {
+				fmt.Println("No further transaction sets available")
+				continue
+			}
+			for server, address := range serverAddressMap {
+				isActive := false
+				for _, activeNode := range sets[idx].LiveServers {
+					if server == activeNode {
+						isActive = true
+						break
+					}
 				}
-			}(trx, set.LiveServers, set.ContactNodes)
+				updateNodeStatus("Active", address, isActive)
+			}
+
+			for _, trx := range sets[idx].Transactions {
+				wg.Add(1)
+				go func(trx types.Transaction, LiveServers []string, ContactNodes []string) {
+					//need to implement
+					defer wg.Done()
+					fmt.Println("entered go")
+					senderShard := fmt.Sprintf("C%d", (trx.Sender/1000)+1)
+					receiverShard := fmt.Sprintf("C%d", (trx.Receiver/1000)+1)
+					if senderShard == receiverShard {
+						fmt.Println("server shards are equal")
+						contactNode := sets[idx].ContactNodes[trx.Sender/1000]
+						address := clusteredServerMap[senderShard][contactNode]
+						res, err := initiatePaxosTransaction(trx, []string{address}, clusteredServerMap[senderShard], clusteredServerMap[receiverShard], false)
+						if err != nil && res {
+							fmt.Println("Success: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+						} else {
+							fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+						}
+					} else {
+						fmt.Println("server shards are disequal")
+						fmt.Println("Sender:", senderShard, "Receiver:", receiverShard)
+						senderContactNode := sets[idx].ContactNodes[trx.Sender/1000]
+						receiverContactNode := sets[idx].ContactNodes[trx.Receiver/1000]
+						senderAddress := clusteredServerMap[senderShard][senderContactNode]
+						receiverAddress := clusteredServerMap[receiverShard][receiverContactNode]
+						res, err := initiatePaxosTransaction(trx, []string{senderAddress, receiverAddress}, clusteredServerMap[senderShard], clusteredServerMap[receiverShard], true)
+						if err != nil && res {
+							fmt.Println("Success: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+						} else {
+							fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+						}
+					}
+				}(trx, sets[idx].LiveServers, sets[idx].ContactNodes)
+			}
+			wg.Wait()
+			idx = idx + 1
+
+		case 2:
+			fmt.Println("You entered 2. Case 2 executed.")
+		case 3:
+			fmt.Println("You entered 3. Case 3 executed.")
+		case 0:
+			fmt.Println("Exiting the program.")
+			return // Exit the program
+		default:
+			fmt.Println("You entered an invalid option. Please enter positive numbers, or 0 to exit.")
 		}
 	}
 
-	fmt.Println("System is ready. Awaiting next set of transactions.")
 }
 
 func getClusterConfig() (int, int, error) {
@@ -163,8 +404,8 @@ func parseTransaction(s string) *types.Transaction {
 	s = strings.Trim(s, "()")
 	parts := strings.Split(s, ",")
 	return &types.Transaction{
-		Sender:   strings.TrimSpace(parts[0]),
-		Receiver: strings.TrimSpace(parts[1]),
+		Sender:   parseInt64(strings.TrimSpace(parts[0])),
+		Receiver: parseInt64(strings.TrimSpace(parts[1])),
 		Amount:   parseInt64(strings.TrimSpace(parts[2])),
 	}
 }

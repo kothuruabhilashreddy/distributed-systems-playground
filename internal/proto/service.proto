@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-option go_package = "2pc-kothuruabhilashreddy/proto";
+option go_package = "github.com/F24-CSE535/2pc-kothuruabhilashreddy/internal/proto";
 
 package paxos;
 
@@ -8,50 +8,78 @@ import "google/protobuf/empty.proto";
 
 // The Paxos transaction request, representing a transaction between two servers.
 message TransactionRequest {
-    string id = 1;
-    string sender = 2;   // Server name sending the transaction
-    string receiver = 3; // Server name receiving the transaction
-    int64 amount = 4;           // The transaction amount
+    int64 sender = 1;   // Server name sending the transaction
+    int64 receiver = 2; // Server name receiving the transaction
+    int64 amount = 3;           // The transaction amount
+    bool isCrossShard = 4;
 }
 
 // The response from the Paxos transaction operation.
 message TransactionResponse {
     bool success = 1;           // Whether the transaction succeeded
-    string message = 2;         // Additional information (e.g., error or success message)
+    int64 ballot_number = 2;
+    string accept_server = 3;
+    string message = 4;         // Additional information (e.g., error or success message)
+}
+
+message DataStore {
+    string AcceptNumBN = 1;
+    string AcceptNumServer = 2;
+    string TransactionStatus = 3;
+    int64 Sender = 4;
+    int64 Receiver = 5;
+    int64 Amount = 6;
+    int64 BallotNumber = 7;
+}
+
+message WAHLStore {
+    int64 BallotNumber = 1;
+    string AcceptServer = 2;
+    int64 Sender = 3;
+    int64 Receiver = 4;
+    int64 Amount = 5;
+    int64 Status = 6;
 }
 
 
 message CommitRequest {
-    int32 ballot_number = 1;
-    repeated TransactionRequest combinedTransactions = 2;
+    TransactionRequest accepted_val = 1;
+    int64 accepted_num_bn = 2;
+    string accepted_num_server=3;
 }
 
 
 // Paxos agreement request, to handle the consensus step.
 message AcceptRequest {
-    int32 ballot_number = 1;
-    repeated TransactionRequest combinedTransactions = 2;
-    repeated MainBlock syncMainBlock = 3; // The transaction being proposed
+    int64 ballot_number = 1;
+    string ID = 2;
+    TransactionRequest transaction = 3;
 }
 
-    message AcceptResponse {
-        bool ACK = 1;      // Whether the proposal was accepted        // Additional info (e.g., why it was rejected)
-    }
+message AcceptResponse {
+    bool ACK = 1;
+    int64 AcceptNumBn = 2;
+	string AcceptedNumServer = 3;
+	TransactionRequest AcceptedVal = 4;
+}
 
 message PrepareRequest {
-    int32 ballot_number = 1;
+    int64 ballot_number = 1;
+    string ID= 2;
 }
 
 message PrepareResponse {
     bool ACK = 1;
-    int32 ballot_number = 2; 
-    int32 accept_number = 3;
-    repeated TransactionRequest accept_value = 4;
+    int64 ballot_number = 2; 
+    int64 accepted_num_bn = 3;
+    string accepted_num_server = 4;
+    TransactionRequest accept_value = 5;
+    repeated DataStore catch_up_data = 6;
 }
 
 message MainBlock  {
-	int32 BallotNumber = 1;
-	repeated TransactionRequest CombinedTransactions = 2;
+	int64 BallotNumber = 1;
+	TransactionRequest CombinedTransactions = 2;
 }
 
 message BalanceResponse {
@@ -63,11 +91,11 @@ message StateUpdateRequest {
 }
 
 message CatchUpRequest {
-    int32 LastCommitedBallot = 1;
+    int64 LastCommitedBallot = 1;
 }
 
 message CatchUpResponse {
-    int32 CatchUpBallot = 1;
+    int64 CatchUpBallot = 1;
     repeated MainBlock CatchUpBlocks = 2;
 }
 
@@ -102,11 +130,21 @@ message PerformanceResponse {
     int64 numberofCommitedTransactions = 3;
 }
 
+message State {
+    bool state = 1;
+}
+
+message CommitState {
+    bool state = 1;
+    int64 ballot_number = 2;
+    string accept_Server = 3;
+}
+
 
 // Paxos Service definition, containing the necessary RPC calls.
-service PaxosService {
+service TwoPhaseProto {
     rpc PerformTransaction (TransactionRequest) returns (TransactionResponse);
-
+    rpc ClientCommit (CommitState) returns (google.protobuf.Empty);
     // Proposes a transaction to reach consensus via Paxos.
     rpc Prepare (PrepareRequest) returns (PrepareResponse);
     rpc Accept (AcceptRequest) returns (AcceptResponse);
@@ -114,12 +152,13 @@ service PaxosService {
     // Sends the decision on whether to accept or reject a proposal.
     rpc Commit(CommitRequest) returns (google.protobuf.Empty);
 
+    rpc UpdateServerState(State) returns (google.protobuf.Empty);
     rpc GetBalance(google.protobuf.Empty) returns (BalanceResponse);
-    rpc UpdateServerState(StateUpdateRequest) returns (google.protobuf.Empty);
     rpc SendCatchUpData(CatchUpRequest) returns (CatchUpResponse);
     rpc GetLocalLogs(GetLocalLogsRequest) returns (GetLocalLogsResponse);
     rpc GetMainBlocks(GetMainBlocksRequest) returns (GetMainBlocksResp);
     rpc GetPerformance(google.protobuf.Empty) returns (PerformanceResponse);
     rpc GetClientBalanceFromServer(GetClientBalFromServerReq) returns (GetClientBalFromServerRes);
+
 
 }
