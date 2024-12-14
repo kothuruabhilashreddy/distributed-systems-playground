@@ -250,6 +250,7 @@ func CatchUpBalance(dbName string, sender, receiver, amount int64) error {
 }
 
 func RemoveFromWAHL(dbName string, acceptNumBN int64, acceptNumServer string) error {
+	fmt.Println("removing record from wahl....")
 	db, err := sql.Open("sqlite3", fmt.Sprintf("%s.db", dbName))
 	if err != nil {
 		return fmt.Errorf("failed to connect to database: %v", err)
@@ -272,6 +273,7 @@ func AddToWAHL(dbName string, acceptNumBN int64, acceptNumServer string, sender,
 	query := `INSERT INTO WAHL (BallotNumber, AcceptServer, Sender, Receiver, Amount, Status) VALUES (?, ?, ?, ?, ?, ?)`
 	_, err = db.Exec(query, acceptNumBN, acceptNumServer, sender, receiver, amount, status)
 	if err != nil {
+		fmt.Println("error adding to wahl", acceptNumBN, acceptNumServer, sender, receiver, err)
 		return fmt.Errorf("failed to insert into WAHL: %v", err)
 	}
 	return nil
@@ -288,6 +290,7 @@ func AddToDataStore(dbName string, acceptNumBN int64, acceptNumServer, transacti
 	if err != nil {
 		return fmt.Errorf("failed to insert into DataStore: %v", err)
 	}
+	fmt.Println("record added to data store")
 	return nil
 }
 

@@ -29,6 +29,7 @@ type PreparePhaseResponse struct {
 	Success      bool
 	BallotNumber int64
 	CatchUpData  []*tpp.DataStore
+	transaction  *tpp.TransactionRequest
 }
 
 // Server represents a single server in a cluster
@@ -129,7 +130,7 @@ func (px *Server) InitiatePaxosConsensus(transaction *tpp.TransactionRequest) (r
 	px.BallotNumber = px.BallotNumber + 1
 	serverBN := px.BallotNumber
 	px.Mu.Unlock()
-	prepareSuccess := px.sendPreparePhase()
+	prepareSuccess := px.sendPreparePhase(transaction)
 	if !prepareSuccess.Success {
 		if prepareSuccess.CatchUpData != nil || px.BallotNumber <= prepareSuccess.BallotNumber {
 			px.activeCatchUp(prepareSuccess)
@@ -137,7 +138,7 @@ func (px *Server) InitiatePaxosConsensus(transaction *tpp.TransactionRequest) (r
 			px.BallotNumber = px.BallotNumber + 1
 			serverBN := px.BallotNumber
 			px.Mu.Unlock()
-			prepareSuccess := px.sendPreparePhase()
+			prepareSuccess := px.sendPreparePhase(transaction)
 			if !prepareSuccess.Success {
 				return PaxosResponse{
 					ACK:          false,
@@ -157,7 +158,7 @@ func (px *Server) InitiatePaxosConsensus(transaction *tpp.TransactionRequest) (r
 	// Phase 2: Accept phase
 
 	fmt.Printf("Server %s initiating paxos accept phase \n", px.ID)
-	acceptSuccess := px.sendAcceptPhase(transaction)
+	acceptSuccess := px.sendAcceptPhase(prepareSuccess)
 	if !acceptSuccess.ACK {
 		log.Println("Accept phase failed of server", px.ID, "failed")
 		return PaxosResponse{
@@ -169,7 +170,7 @@ func (px *Server) InitiatePaxosConsensus(transaction *tpp.TransactionRequest) (r
 
 	// Phase 3: Commit phase
 	fmt.Printf("Server %s initiating paxos commit phase \n", px.ID)
-	res, err := px.sendCommitPhase(acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer, acceptSuccess.AcceptedVal)
+	res, err := px.sendCommitPhase(acceptSuccess)
 	if err != nil {
 		fmt.Println("Error after commit phase:", err)
 		return PaxosResponse{
@@ -184,8 +185,8 @@ func (px *Server) InitiatePaxosConsensus(transaction *tpp.TransactionRequest) (r
 }
 
 // Phase 1: Prepare phase
-func (px *Server) sendPreparePhase() PreparePhaseResponse {
-	fmt.Printf("Sending prepare phase from %s \n", px.ID)
+func (px *Server) sendPreparePhase(transaction *tpp.TransactionRequest) PreparePhaseResponse {
+	fmt.Printf("Sending prepare phase from %s trnx: %d -> %d = %d \n", px.ID, transaction.Sender, transaction.Receiver, transaction.Amount)
 	px.Mu.Lock()
 	quorum := (len(px.Peers) / 2) + 1
 	prepareSuccessCount := 1
@@ -253,13 +254,16 @@ func (px *Server) sendPreparePhase() PreparePhaseResponse {
 	}
 	if prepareSuccessCount >= quorum {
 		return PreparePhaseResponse{
-			Success: true,
+			Success:      true,
+			BallotNumber: highestBN,
+			transaction:  transaction,
 		}
 	} else {
 		prepareResponse := &PreparePhaseResponse{
 			Success:      false,
 			BallotNumber: highestBN,
 			CatchUpData:  catchUpData,
+			transaction:  transaction,
 		}
 		return *prepareResponse
 	}
@@ -267,8 +271,8 @@ func (px *Server) sendPreparePhase() PreparePhaseResponse {
 }
 
 // Phase 2: Accept phase
-func (px *Server) sendAcceptPhase(trnx *tpp.TransactionRequest) tpp.AcceptResponse {
-	fmt.Println("Now Server ", px.ID, " is sending accept phase for tnx ", trnx.Sender, " -> ", trnx.Receiver, " ServerBN ", px.BallotNumber)
+func (px *Server) sendAcceptPhase(prepareSuccess PreparePhaseResponse) tpp.AcceptResponse {
+	fmt.Println("Sending accept phase for tnx ", prepareSuccess.transaction.Sender, " -> ", prepareSuccess.transaction.Receiver, " ServerBN ", prepareSuccess.BallotNumber, "with BN: ", prepareSuccess.BallotNumber)
 	px.Mu.Lock()
 	// px.outgoingRPCCount += 1
 	quorum := (len(px.Peers) / 2) + 1 // Majority quorum
@@ -277,45 +281,45 @@ func (px *Server) sendAcceptPhase(trnx *tpp.TransactionRequest) tpp.AcceptRespon
 
 	// check lock for data items
 	// check balance in server for data item
-
-	balanceAvailable, err := db.CheckSenderBalance(px.ID, trnx.Sender, trnx.Amount)
+	fmt.Println("checking sender balance of trns:", prepareSuccess.transaction.Sender, prepareSuccess.transaction.Receiver, prepareSuccess.transaction.Amount)
+	balanceAvailable, err := db.CheckSenderBalance(px.ID, prepareSuccess.transaction.Sender, prepareSuccess.transaction.Amount)
 	if err != nil {
 		log.Printf("DB error while checking balance at Sender %s: %v", px.ID, err)
 		return tpp.AcceptResponse{ACK: false}
 	}
 
 	if !balanceAvailable {
-		log.Printf("Insufficient balance at sender %d", trnx.Sender)
+		log.Printf("Insufficient balance at sender %d", prepareSuccess.transaction.Sender)
 		return tpp.AcceptResponse{ACK: false}
 	}
-
-	isLocked, err := db.IsLocked(px.ID, trnx.Sender, trnx.Receiver)
+	fmt.Println("checking locks of trns:", prepareSuccess.transaction.Sender, prepareSuccess.transaction.Receiver, prepareSuccess.transaction.Amount)
+	isLocked, err := db.IsLocked(px.ID, prepareSuccess.transaction.Sender, prepareSuccess.transaction.Receiver)
 	if err != nil {
 		log.Printf("Error checking locks for server %s: %v", px.ID, err)
 		return tpp.AcceptResponse{ACK: false}
 	}
 
 	if isLocked {
-		log.Printf("Lock detected for sender %d or receiver %d in server %s", trnx.Sender, trnx.Receiver, px.ID)
+		log.Printf("Lock detected for sender %d or receiver %d in server %s", prepareSuccess.transaction.Sender, prepareSuccess.transaction.Receiver, px.ID)
 		return tpp.AcceptResponse{ACK: false}
 	}
-
-	err = db.LockDataItems(px.ID, trnx.Sender, trnx.Receiver)
+	fmt.Println("Locking data items of trns:", prepareSuccess.transaction.Sender, prepareSuccess.transaction.Receiver, prepareSuccess.transaction.Amount)
+	err = db.LockDataItems(px.ID, prepareSuccess.transaction.Sender, prepareSuccess.transaction.Receiver)
 	if err != nil {
-		log.Printf("DB error while locking to data items %d & %d, err: %v", trnx.Sender, trnx.Receiver, err)
+		log.Printf("DB error while locking to data items %d & %d, err: %v", prepareSuccess.transaction.Sender, prepareSuccess.transaction.Receiver, err)
 		return tpp.AcceptResponse{ACK: false}
 	}
 
 	px.Mu.Lock()
-	px.AcceptedNumBn = px.BallotNumber
+	px.AcceptedNumBn = prepareSuccess.BallotNumber
 	px.AcceptedNumServer = px.ID
-	px.AcceptedVal = trnx
+	px.AcceptedVal = prepareSuccess.transaction
 	px.Mu.Unlock()
 
 	acceptRequest := &tpp.AcceptRequest{
-		BallotNumber: px.BallotNumber,
+		BallotNumber: prepareSuccess.BallotNumber,
 		ID:           px.ID,
-		Transaction:  trnx,
+		Transaction:  prepareSuccess.transaction,
 	}
 
 	for _, peer := range px.Peers {
@@ -335,13 +339,13 @@ func (px *Server) sendAcceptPhase(trnx *tpp.TransactionRequest) tpp.AcceptRespon
 		// Create the PaxosRequest for the Prepare phase
 		// Send the Prepare gRPC request
 
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
 		acceptReply, err := client.Accept(ctx, acceptRequest)
 
 		if err != nil {
-			fmt.Printf("Prepare request to peer %s failed: %v", peer, err)
+			fmt.Printf("Accept request to peer %s failed: %v \n", peer, err)
 			continue
 		}
 		if acceptReply.ACK {
@@ -354,24 +358,27 @@ func (px *Server) sendAcceptPhase(trnx *tpp.TransactionRequest) tpp.AcceptRespon
 	// Return true if quorum is reached
 	return tpp.AcceptResponse{
 		ACK:               acceptSuccessCount >= quorum,
-		AcceptNumBn:       px.AcceptedNumBn,
-		AcceptedNumServer: px.AcceptedNumServer,
-		AcceptedVal:       px.AcceptedVal,
+		AcceptNumBn:       prepareSuccess.BallotNumber,
+		AcceptedNumServer: px.ID,
+		AcceptedVal:       prepareSuccess.transaction,
 	}
 }
 
 // Phase 3: Commit phase
-func (px *Server) sendCommitPhase(AcceptedNumBn int64, AcceptedNumServer string, AcceptedVal *tpp.TransactionRequest) (res bool, err error) {
-	if AcceptedVal.IsCrossShard {
+func (px *Server) sendCommitPhase(acceptSuccess tpp.AcceptResponse) (res bool, err error) {
+	fmt.Printf("Commit phase started for trx %d -> %d = %d with ballot number %d and server number %s \n", acceptSuccess.AcceptedVal.Sender, acceptSuccess.AcceptedVal.Receiver, acceptSuccess.AcceptedVal.Amount, acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer)
+	if acceptSuccess.AcceptedVal.IsCrossShard {
 		// update wahl table dont relase locks
-		err := db.AddToWAHL(px.ID, AcceptedNumBn, AcceptedNumServer, px.AcceptedVal.Sender, px.AcceptedVal.Receiver, px.AcceptedVal.Amount, "P")
+		fmt.Printf("Adding to wahl %d -> %d = %d with ballot number %d and server number %s \n", acceptSuccess.AcceptedVal.Sender, acceptSuccess.AcceptedVal.Receiver, acceptSuccess.AcceptedVal.Amount, acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer)
+		err := db.AddToWAHL(px.ID, acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer, acceptSuccess.AcceptedVal.Sender, acceptSuccess.AcceptedVal.Receiver, acceptSuccess.AcceptedVal.Amount, "P")
 		if err != nil {
 			fmt.Println("wahl table updation failed in commit phase")
 			return false, err
 		}
 	} else {
 		//update table, release locks
-		err := db.CommitIntraShard(px.ID, AcceptedNumBn, AcceptedNumServer, AcceptedVal.Sender, AcceptedVal.Receiver, AcceptedVal.Amount)
+		fmt.Println("This is intra shard:", acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer, acceptSuccess.AcceptedVal.Sender, acceptSuccess.AcceptedVal.Receiver, acceptSuccess.AcceptedVal.Amount, acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer, "so adding into datastore")
+		err := db.CommitIntraShard(px.ID, acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer, acceptSuccess.AcceptedVal.Sender, acceptSuccess.AcceptedVal.Receiver, acceptSuccess.AcceptedVal.Amount)
 		if err != nil {
 			fmt.Println("table updation failed in commit phase")
 			return false, err
@@ -396,9 +403,9 @@ func (px *Server) sendCommitPhase(AcceptedNumBn int64, AcceptedNumServer string,
 			client := tpp.NewTwoPhaseProtoClient(conn)
 
 			commitRequest := &tpp.CommitRequest{
-				AcceptedVal:       AcceptedVal,
-				AcceptedNumBn:     AcceptedNumBn,
-				AcceptedNumServer: AcceptedNumServer,
+				AcceptedVal:       acceptSuccess.AcceptedVal,
+				AcceptedNumBn:     acceptSuccess.AcceptNumBn,
+				AcceptedNumServer: acceptSuccess.AcceptedNumServer,
 			}
 
 			// Make the PerformTransaction gRPC call
@@ -408,7 +415,7 @@ func (px *Server) sendCommitPhase(AcceptedNumBn int64, AcceptedNumServer string,
 			_, err = client.Commit(ctx, commitRequest)
 
 			if err != nil {
-				fmt.Printf("Prepare request to peer %s failed: %v \n", peer, err)
+				fmt.Printf("Commit request to peer %s failed: %v \n", peer, err)
 				return
 			}
 

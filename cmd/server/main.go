@@ -91,37 +91,45 @@ func (s *TwoPhaseServer) fetchCatchupData(startBallot, endBallot int64) ([]*tpp.
 }
 
 func (s *TwoPhaseServer) fetchWAHLRecord(ballotNumber int64, acceptServer string) (*tpp.WAHLStore, error) {
+	fmt.Println("fetching record from wahl for BN:", ballotNumber, "acceptserver:", acceptServer)
 	query := `
         SELECT BallotNumber, AcceptServer, Sender, Receiver, Amount, Status
         FROM WAHL
         WHERE BallotNumber = ? AND AcceptServer = ?`
 
+	s.px.Mu.Lock()
 	rows, err := s.px.DB.Query(query, ballotNumber, acceptServer)
+	s.px.Mu.Unlock()
 	if err != nil {
+		fmt.Println("error1 fetching wahl record", err)
 		return nil, fmt.Errorf("failed to query database: %v", err)
 	}
 	defer rows.Close()
 
+	s.px.Mu.Lock()
 	var record *tpp.WAHLStore
+	s.px.Mu.Unlock()
 
 	if rows.Next() {
+		s.px.Mu.Lock()
 		record = &tpp.WAHLStore{}
+		s.px.Mu.Unlock()
 		if err := rows.Scan(&record.BallotNumber, &record.AcceptServer, &record.Sender, &record.Receiver, &record.Amount, &record.Status); err != nil {
+			fmt.Println("error2 fetching wahl record", err)
 			return nil, fmt.Errorf("failed to scan row: %v", err)
 		}
 	}
 
 	if rows.Next() {
+		fmt.Println("error3 fetching wahl record", err)
 		return nil, fmt.Errorf("expected only one record, but found multiple")
 	}
 
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating over rows: %v", err)
-	}
-
 	if record == nil {
+		fmt.Println("No row found in wahl")
 		return nil, fmt.Errorf("no record found for ballot number %d and accept server %s", ballotNumber, acceptServer)
 	}
+	fmt.Println("record fetching from wahl success: ", record.Sender, " -> ", record.Receiver, " = ", record.Amount)
 	return record, nil
 }
 
@@ -219,15 +227,18 @@ func (s *TwoPhaseServer) Accept(ctx context.Context, req *tpp.AcceptRequest) (*t
 		ID:           req.ID,
 		Transaction:  req.Transaction,
 	}
-	if s.px.AcceptedNumBn == 0 {
-		s.px.AcceptedNumBn = acceptRequest.BallotNumber
-		s.px.AcceptedNumServer = acceptRequest.ID
-		s.px.AcceptedVal = acceptRequest.Transaction
-	} else {
-		return &tpp.AcceptResponse{
-			ACK: false,
-		}, nil
-	}
+	// if s.px.AcceptedNumBn == 0 {
+	// 	s.px.AcceptedNumBn = acceptRequest.BallotNumber
+	// 	s.px.AcceptedNumServer = acceptRequest.ID
+	// 	s.px.AcceptedVal = acceptRequest.Transaction
+	// } else {
+	// 	return &tpp.AcceptResponse{
+	// 		ACK: false,
+	// 	}, nil
+	// }
+	s.px.AcceptedNumBn = acceptRequest.BallotNumber
+	s.px.AcceptedNumServer = acceptRequest.ID
+	s.px.AcceptedVal = acceptRequest.Transaction
 	return &tpp.AcceptResponse{
 		ACK: true,
 	}, nil
@@ -316,6 +327,7 @@ func (s *TwoPhaseServer) PerformTransaction(ctx context.Context, req *tpp.Transa
 }
 
 func (s *TwoPhaseServer) ClientCommit(ctx context.Context, req *tpp.CommitState) (*emptypb.Empty, error) {
+	fmt.Println("Client commit called State: ", req.State, " BN: ", req.BallotNumber, "Accept_Server", req.Accept_Server)
 	// Check if the server is active
 	if !s.px.IsActive {
 		return nil, fmt.Errorf("server is not active")
@@ -345,6 +357,7 @@ func (s *TwoPhaseServer) ClientCommit(ctx context.Context, req *tpp.CommitState)
 
 	}
 	err = db.ReleaseLocks(s.px.ID, WAHLData.Sender, WAHLData.Receiver)
+	fmt.Println("locks released...")
 	if err != nil {
 		return nil, fmt.Errorf("failed to release locks: %v", err)
 	}

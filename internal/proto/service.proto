@@ -38,7 +38,7 @@ message WAHLStore {
     int64 Sender = 3;
     int64 Receiver = 4;
     int64 Amount = 5;
-    int64 Status = 6;
+    string Status = 6;
 }
 
 

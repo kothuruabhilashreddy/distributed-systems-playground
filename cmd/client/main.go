@@ -90,11 +90,8 @@ func initiatePaxosTransaction(trx types.Transaction, address []string, senderClu
 			log.Fatalf("Could not perform transaction: %v", err)
 			return false, err
 		}
-
-		// Handle the response
-		if res.Success {
-			return true, nil
-		}
+		fmt.Println("response in initiate paxos trnx:", res.Success)
+		return res.Success, nil
 	} else {
 		conn1, err1 := network.GetConnection(address[0])
 		conn2, err2 := network.GetConnection(address[1])
@@ -124,11 +121,12 @@ func initiatePaxosTransaction(trx types.Transaction, address []string, senderClu
 			log.Fatalf("Could not perform transaction: %v", err)
 			return false, err
 		}
-
+		fmt.Println("res1: ", res1, " res2: ", res2, "trnx:", req.Sender, " -> ", req.Receiver, " = ", req.Amount)
 		// Handle the response
 		if res1.Success && res2.Success {
 			// commit call from client ******* Need to develop
 			// pass transaction
+			fmt.Println("Cross Shard success, need to send call to servers again BN1: ", res1.BallotNumber, "BN2: ", res2.BallotNumber)
 			for _, serAdd := range senderCluster {
 				conn, err := network.GetConnection(serAdd)
 				if err != nil {
@@ -179,7 +177,7 @@ func initiatePaxosTransaction(trx types.Transaction, address []string, senderClu
 					Accept_Server: res1.AcceptServer,
 				})
 			}
-			for _, serAdd := range senderCluster {
+			for _, serAdd := range receiverCluster {
 				conn, err := network.GetConnection(serAdd)
 				if err != nil {
 					fmt.Println("Connection failed; need to initiate view change:", err)
@@ -301,10 +299,14 @@ func main() {
 						contactNode := sets[idx].ContactNodes[trx.Sender/1000]
 						address := clusteredServerMap[senderShard][contactNode]
 						res, err := initiatePaxosTransaction(trx, []string{address}, clusteredServerMap[senderShard], clusteredServerMap[receiverShard], false)
-						if err != nil && res {
-							fmt.Println("Success: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
-						} else {
+						if err != nil {
 							fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+						} else {
+							if res {
+								fmt.Println("Success: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+							} else {
+								fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+							}
 						}
 					} else {
 						fmt.Println("server shards are disequal")
