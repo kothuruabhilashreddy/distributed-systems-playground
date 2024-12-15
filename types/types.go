@@ -83,7 +83,7 @@ func (px *Server) insertCatchUpRecord(record *tpp.DataStore) error {
 
 func (px *Server) activeCatchUp(prepareSuccess PreparePhaseResponse) {
 	fmt.Printf("Server enter to catch up function.... \n")
-	px.Mu.Lock()
+
 	px.BallotNumber = prepareSuccess.BallotNumber
 	fmt.Println("Catch up data:", len(prepareSuccess.CatchUpData))
 	for _, record := range prepareSuccess.CatchUpData {
@@ -102,7 +102,6 @@ func (px *Server) activeCatchUp(prepareSuccess PreparePhaseResponse) {
 		}
 		fmt.Printf("Inserted catch-up record: %+v\n", record)
 	}
-	px.Mu.Unlock()
 }
 
 // wg *sync.WaitGroup
@@ -127,18 +126,16 @@ func (px *Server) ProcessPendingTransactions(wg *sync.WaitGroup) {
 func (px *Server) InitiatePaxosConsensus(transaction *tpp.TransactionRequest) (resp PaxosResponse, err error) {
 
 	px.Mu.Lock()
+	defer px.Mu.Unlock()
 	px.BallotNumber = px.BallotNumber + 1
 	serverBN := px.BallotNumber
-	px.Mu.Unlock()
-	prepareSuccess := px.sendPreparePhase(transaction)
+	prepareSuccess := px.sendPreparePhase(transaction, serverBN)
 	if !prepareSuccess.Success {
 		if prepareSuccess.CatchUpData != nil || px.BallotNumber <= prepareSuccess.BallotNumber {
 			px.activeCatchUp(prepareSuccess)
-			px.Mu.Lock()
 			px.BallotNumber = px.BallotNumber + 1
 			serverBN := px.BallotNumber
-			px.Mu.Unlock()
-			prepareSuccess := px.sendPreparePhase(transaction)
+			prepareSuccess := px.sendPreparePhase(transaction, serverBN)
 			if !prepareSuccess.Success {
 				return PaxosResponse{
 					ACK:          false,
@@ -185,14 +182,12 @@ func (px *Server) InitiatePaxosConsensus(transaction *tpp.TransactionRequest) (r
 }
 
 // Phase 1: Prepare phase
-func (px *Server) sendPreparePhase(transaction *tpp.TransactionRequest) PreparePhaseResponse {
+func (px *Server) sendPreparePhase(transaction *tpp.TransactionRequest, currentBallot int64) PreparePhaseResponse {
 	fmt.Printf("Sending prepare phase from %s trnx: %d -> %d = %d \n", px.ID, transaction.Sender, transaction.Receiver, transaction.Amount)
-	px.Mu.Lock()
 	quorum := (len(px.Peers) / 2) + 1
 	prepareSuccessCount := 1
 	highestBN := px.BallotNumber
 	catchUpData := []*tpp.DataStore{}
-	px.Mu.Unlock()
 	fmt.Println("Entered prepare phase")
 	for _, peer := range px.Peers {
 		if peer == px.Port {
@@ -210,7 +205,7 @@ func (px *Server) sendPreparePhase(transaction *tpp.TransactionRequest) PrepareP
 		client := tpp.NewTwoPhaseProtoClient(conn)
 
 		prepareRequest := &tpp.PrepareRequest{
-			BallotNumber: px.BallotNumber,
+			BallotNumber: currentBallot,
 			ID:           px.ID,
 		}
 
@@ -228,9 +223,7 @@ func (px *Server) sendPreparePhase(transaction *tpp.TransactionRequest) PrepareP
 
 		if prepareReply.ACK {
 			fmt.Printf("got prepare reply response to %s with local tramsactions \n", px.ID)
-			px.Mu.Lock()
 			prepareSuccessCount++
-			px.Mu.Unlock()
 			if prepareReply.AcceptedNumBn != 0 {
 				// This is basically the peer has something which is not yet commit
 				// Need to pass the commit call again with this data to all servers.
@@ -242,12 +235,11 @@ func (px *Server) sendPreparePhase(transaction *tpp.TransactionRequest) PrepareP
 			fmt.Printf("got false response for prepare reply to %s  \n", px.ID)
 			// here we need to call the catch up to make sure the leader has the latest data
 			fmt.Println("Check before catchup 1. PR_BN: ", prepareReply.BallotNumber, " 2. PX_BN: ", px.BallotNumber, " 3. HBN: ", highestBN)
-			if prepareReply.BallotNumber >= px.BallotNumber && highestBN <= prepareReply.BallotNumber {
-				fmt.Printf("Entering Catchup updation of BN from %d to %d  \n", px.BallotNumber, prepareReply.BallotNumber)
-				px.Mu.Lock()
+			if prepareReply.BallotNumber >= currentBallot && highestBN <= prepareReply.BallotNumber {
+				fmt.Printf("Entering Catchup updation of BN from %d to %d  \n", currentBallot, prepareReply.BallotNumber)
+
 				highestBN = prepareReply.BallotNumber
 				catchUpData = prepareReply.CatchUpData
-				px.Mu.Unlock()
 			}
 		}
 
@@ -273,11 +265,9 @@ func (px *Server) sendPreparePhase(transaction *tpp.TransactionRequest) PrepareP
 // Phase 2: Accept phase
 func (px *Server) sendAcceptPhase(prepareSuccess PreparePhaseResponse) tpp.AcceptResponse {
 	fmt.Println("Sending accept phase for tnx ", prepareSuccess.transaction.Sender, " -> ", prepareSuccess.transaction.Receiver, " ServerBN ", prepareSuccess.BallotNumber, "with BN: ", prepareSuccess.BallotNumber)
-	px.Mu.Lock()
 	// px.outgoingRPCCount += 1
 	quorum := (len(px.Peers) / 2) + 1 // Majority quorum
 	acceptSuccessCount := 1
-	px.Mu.Unlock()
 
 	// check lock for data items
 	// check balance in server for data item
@@ -310,11 +300,9 @@ func (px *Server) sendAcceptPhase(prepareSuccess PreparePhaseResponse) tpp.Accep
 		return tpp.AcceptResponse{ACK: false}
 	}
 
-	px.Mu.Lock()
 	px.AcceptedNumBn = prepareSuccess.BallotNumber
 	px.AcceptedNumServer = px.ID
 	px.AcceptedVal = prepareSuccess.transaction
-	px.Mu.Unlock()
 
 	acceptRequest := &tpp.AcceptRequest{
 		BallotNumber: prepareSuccess.BallotNumber,

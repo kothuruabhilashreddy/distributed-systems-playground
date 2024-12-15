@@ -17,6 +17,7 @@ import (
 	"github.com/F24-CSE535/2pc-kothuruabhilashreddy/internal/network"
 	tpp "github.com/F24-CSE535/2pc-kothuruabhilashreddy/internal/proto"
 	"github.com/F24-CSE535/2pc-kothuruabhilashreddy/types"
+	"google.golang.org/grpc"
 )
 
 // Update the node live status
@@ -93,17 +94,66 @@ func initiatePaxosTransaction(trx types.Transaction, address []string, senderClu
 		fmt.Println("response in initiate paxos trnx:", res.Success)
 		return res.Success, nil
 	} else {
-		conn1, err1 := network.GetConnection(address[0])
-		conn2, err2 := network.GetConnection(address[1])
+		var (
+			conn1, conn2     *grpc.ClientConn
+			client1, client2 tpp.TwoPhaseProtoClient
+			err1, err2       error
+			wg               sync.WaitGroup
+			connectionMutex  sync.Mutex
+		)
+
+		// Context with timeout for gRPC calls
+		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+		defer cancel()
+
+		// Use WaitGroup to manage goroutines
+		wg.Add(2)
+
+		// Launch goroutines for connections
+		go func() {
+			defer wg.Done()
+			connection, err := network.GetConnection(address[0])
+			if err != nil {
+				connectionMutex.Lock()
+				err1 = err
+				connectionMutex.Unlock()
+				return
+			}
+			client := tpp.NewTwoPhaseProtoClient(connection) // Use the generated function to create the client
+			connectionMutex.Lock()
+			conn1 = connection
+			client1 = client
+			connectionMutex.Unlock()
+		}()
+
+		go func() {
+			defer wg.Done()
+			connection, err := network.GetConnection(address[1])
+			if err != nil {
+				connectionMutex.Lock()
+				err2 = err
+				connectionMutex.Unlock()
+				return
+			}
+			client := tpp.NewTwoPhaseProtoClient(connection) // Use the generated function to create the client
+			connectionMutex.Lock()
+			conn2 = connection
+			client2 = client
+			connectionMutex.Unlock()
+		}()
+
+		// Wait for connections to complete
+		wg.Wait()
+
 		if err1 != nil || err2 != nil {
-			fmt.Println("Connection failed; need to initiate view change:", err)
-			return false, err
+			fmt.Println("Connection failed;", err1, err2)
+			return false, fmt.Errorf("connection errors: %v, %v", err1, err2)
 		}
+
 		defer conn1.Close()
 		defer conn2.Close()
-		client1 := tpp.NewTwoPhaseProtoClient(conn1)
-		client2 := tpp.NewTwoPhaseProtoClient(conn2)
 
+		// Transaction request
 		req := &tpp.TransactionRequest{
 			Sender:       trx.Sender,
 			Receiver:     trx.Receiver,
@@ -111,16 +161,39 @@ func initiatePaxosTransaction(trx types.Transaction, address []string, senderClu
 			IsCrossShard: isCrossShard,
 		}
 
-		// Make the PerformTransaction gRPC call
-		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
-		defer cancel()
+		// Use another WaitGroup for gRPC calls
+		var (
+			res1, res2         *tpp.TransactionResponse
+			grpcErr1, grpcErr2 error
+		)
+		wg.Add(2)
 
-		res1, err1 := client1.PerformTransaction(ctx, req)
-		res2, err2 := client2.PerformTransaction(ctx, req)
-		if err1 != nil || err2 != nil {
-			log.Fatalf("Could not perform transaction: %v", err)
-			return false, err
+		go func() {
+			defer wg.Done()
+			response, err := client1.PerformTransaction(ctx, req)
+			connectionMutex.Lock()
+			res1 = response
+			grpcErr1 = err
+			connectionMutex.Unlock()
+		}()
+
+		go func() {
+			defer wg.Done()
+			response, err := client2.PerformTransaction(ctx, req)
+			connectionMutex.Lock()
+			res2 = response
+			grpcErr2 = err
+			connectionMutex.Unlock()
+		}()
+
+		// Wait for gRPC calls to complete
+		wg.Wait()
+
+		if grpcErr1 != nil || grpcErr2 != nil {
+			log.Fatalf("Could not perform transaction: %v, %v", grpcErr1, grpcErr2)
+			return false, fmt.Errorf("gRPC errors: %v, %v", grpcErr1, grpcErr2)
 		}
+
 		fmt.Println("res1: ", res1, " res2: ", res2, "trnx:", req.Sender, " -> ", req.Receiver, " = ", req.Amount)
 		// Handle the response
 		if res1.Success && res2.Success {
