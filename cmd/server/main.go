@@ -263,6 +263,11 @@ func (s *TwoPhaseServer) Commit(ctx context.Context, req *tpp.CommitRequest) (*e
 			fmt.Println("wahl table updation failed in commit phase")
 			return nil, err
 		}
+		err = db.AddToDataStore(px.ID, req.AcceptedNumBn, req.AcceptedNumServer, "P", px.AcceptedVal.Sender, px.AcceptedVal.Receiver, px.AcceptedVal.Amount)
+		if err != nil {
+			fmt.Println("data record table updation failed in commit phase")
+			return nil, err
+		}
 	} else {
 		//update table, release locks
 		err := db.CommitIntraShard(px.ID, req.AcceptedNumBn, req.AcceptedNumServer, req.AcceptedVal.Sender, req.AcceptedVal.Receiver, req.AcceptedVal.Amount)
@@ -363,6 +368,26 @@ func (s *TwoPhaseServer) ClientCommit(ctx context.Context, req *tpp.CommitState)
 	}
 	// Return success
 	return &emptypb.Empty{}, nil
+}
+
+func (s *TwoPhaseServer) PrintBalance(ctx context.Context, req *tpp.DataItem) (*tpp.BalanceResponse, error) {
+	balance, err := db.PrintBalance(s.px.ID, req.DataItem)
+	if err != nil {
+		fmt.Println("error fetching balance: ", err)
+	}
+	return &tpp.BalanceResponse{
+		Balance: balance,
+	}, nil
+}
+
+func (s *TwoPhaseServer) PrintDataStore(ctx context.Context, req *emptypb.Empty) (*tpp.DataStoreRecords, error) {
+	fmt.Println("Server getting called")
+	dataRecords, err := db.FetchDataStore(s.px.ID)
+	fmt.Println("Length:", len(dataRecords.Record))
+	if err != nil {
+		fmt.Println("error fetching balance: ", err)
+	}
+	return dataRecords, nil
 }
 
 func (s *TwoPhaseServer) UpdateServerState(_ context.Context, req *tpp.State) (*emptypb.Empty, error) {

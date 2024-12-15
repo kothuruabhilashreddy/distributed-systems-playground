@@ -18,6 +18,7 @@ import (
 	tpp "github.com/F24-CSE535/2pc-kothuruabhilashreddy/internal/proto"
 	"github.com/F24-CSE535/2pc-kothuruabhilashreddy/types"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // Update the node live status
@@ -65,7 +66,6 @@ func createClusteredServerMap(numClusters, numServersPerCluster, basePort int) (
 }
 
 func initiatePaxosTransaction(trx types.Transaction, address []string, senderCluster map[string]string, receiverCluster map[string]string, isCrossShard bool) (res bool, err error) {
-	fmt.Println("Paxos call initiated")
 	if !isCrossShard {
 		conn, err := network.GetConnection(address[0])
 		if err != nil {
@@ -91,7 +91,6 @@ func initiatePaxosTransaction(trx types.Transaction, address []string, senderClu
 			log.Fatalf("Could not perform transaction: %v", err)
 			return false, err
 		}
-		fmt.Println("response in initiate paxos trnx:", res.Success)
 		return res.Success, nil
 	} else {
 		var (
@@ -194,12 +193,12 @@ func initiatePaxosTransaction(trx types.Transaction, address []string, senderClu
 			return false, fmt.Errorf("gRPC errors: %v, %v", grpcErr1, grpcErr2)
 		}
 
-		fmt.Println("res1: ", res1, " res2: ", res2, "trnx:", req.Sender, " -> ", req.Receiver, " = ", req.Amount)
+		//fmt.Println("res1: ", res1, " res2: ", res2, "trnx:", req.Sender, " -> ", req.Receiver, " = ", req.Amount)
 		// Handle the response
 		if res1.Success && res2.Success {
 			// commit call from client ******* Need to develop
 			// pass transaction
-			fmt.Println("Cross Shard success, need to send call to servers again BN1: ", res1.BallotNumber, "BN2: ", res2.BallotNumber)
+			//fmt.Println("Cross Shard success, need to send call to servers again BN1: ", res1.BallotNumber, "BN2: ", res2.BallotNumber)
 			for _, serAdd := range senderCluster {
 				conn, err := network.GetConnection(serAdd)
 				if err != nil {
@@ -324,9 +323,9 @@ func main() {
 	var idx = 0
 	for {
 		fmt.Println("Select option")
-		fmt.Println("1. Proceed next set of transactions")
-		fmt.Println("2. Get balance")
-		fmt.Println("Select option")
+		fmt.Println("1. Proceed to next set of transactions")
+		fmt.Println("2. PrintBalance()")
+		fmt.Println("3. PrintDatastore()")
 		fmt.Println("0. Exit")
 
 		// Read user input
@@ -348,6 +347,7 @@ func main() {
 				fmt.Println("No further transaction sets available")
 				continue
 			}
+			fmt.Println("Transaction set: ", idx+1)
 			for server, address := range serverAddressMap {
 				isActive := false
 				for _, activeNode := range sets[idx].LiveServers {
@@ -364,35 +364,35 @@ func main() {
 				go func(trx types.Transaction, LiveServers []string, ContactNodes []string) {
 					//need to implement
 					defer wg.Done()
-					fmt.Println("entered go")
 					senderShard := fmt.Sprintf("C%d", (trx.Sender/1000)+1)
 					receiverShard := fmt.Sprintf("C%d", (trx.Receiver/1000)+1)
 					if senderShard == receiverShard {
-						fmt.Println("server shards are equal")
 						contactNode := sets[idx].ContactNodes[trx.Sender/1000]
 						address := clusteredServerMap[senderShard][contactNode]
 						res, err := initiatePaxosTransaction(trx, []string{address}, clusteredServerMap[senderShard], clusteredServerMap[receiverShard], false)
 						if err != nil {
-							fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+							// fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
 						} else {
 							if res {
-								fmt.Println("Success: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+								// fmt.Println("Success: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
 							} else {
-								fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+								// fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
 							}
 						}
 					} else {
-						fmt.Println("server shards are disequal")
-						fmt.Println("Sender:", senderShard, "Receiver:", receiverShard)
 						senderContactNode := sets[idx].ContactNodes[trx.Sender/1000]
 						receiverContactNode := sets[idx].ContactNodes[trx.Receiver/1000]
 						senderAddress := clusteredServerMap[senderShard][senderContactNode]
 						receiverAddress := clusteredServerMap[receiverShard][receiverContactNode]
 						res, err := initiatePaxosTransaction(trx, []string{senderAddress, receiverAddress}, clusteredServerMap[senderShard], clusteredServerMap[receiverShard], true)
-						if err != nil && res {
-							fmt.Println("Success: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+						if err != nil {
+							// fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
 						} else {
-							fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+							if res {
+								// fmt.Println("Success: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+							} else {
+								// fmt.Println("Failed: ", trx.Sender, "->", trx.Receiver, "of Amount:", trx.Amount)
+							}
 						}
 					}
 				}(trx, sets[idx].LiveServers, sets[idx].ContactNodes)
@@ -401,9 +401,56 @@ func main() {
 			idx = idx + 1
 
 		case 2:
-			fmt.Println("You entered 2. Case 2 executed.")
+			fmt.Println("Input Data Item:")
+			var dItem int64
+			fmt.Scanln(&dItem)
+			shard := fmt.Sprintf("C%d", (dItem/1000)+1)
+			fmt.Println("     Server     ", dItem)
+			// function to fetch the balances from all the servers in the cluster in which dataitem present
+			for server, serAdd := range clusteredServerMap[shard] {
+				conn, err := network.GetConnection(serAdd)
+				if err != nil {
+					fmt.Println("Connection failed; need to initiate view change:", err)
+					continue
+				}
+				defer conn.Close()
+				client := tpp.NewTwoPhaseProtoClient(conn)
+				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+				defer cancel()
+				balance, err := client.PrintBalance(ctx, &tpp.DataItem{
+					DataItem: dItem,
+				})
+				if err != nil {
+					fmt.Println("error fetching balance: ", err)
+					continue
+				}
+				fmt.Println("     ", server, "     ", balance.Balance)
+			}
+
 		case 3:
-			fmt.Println("You entered 3. Case 3 executed.")
+			fmt.Println("     Server     ", "Datastore")
+			for server, serAdd := range serverAddressMap {
+				conn, err := network.GetConnection(serAdd)
+				if err != nil {
+					fmt.Println("Connection failed; need to initiate view change:", err)
+					continue
+				}
+				client := tpp.NewTwoPhaseProtoClient(conn)
+				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+				defer cancel()
+				datarecords, err := client.PrintDataStore(ctx, &emptypb.Empty{})
+				conn.Close()
+				if err != nil {
+					fmt.Println("error fetching balance: ", err)
+					continue
+				}
+				fmt.Print("     ", server, "      DataStore")
+				for _, record := range datarecords.Record {
+					fmt.Print("[<", record.AcceptNumBN, " ", strings.TrimPrefix(record.AcceptNumServer, "S"), ">, ", record.TransactionStatus, " ( ", record.Sender, record.Receiver, record.Amount, " )] =>")
+				}
+				fmt.Println("")
+			}
+
 		case 0:
 			fmt.Println("Exiting the program.")
 			return // Exit the program

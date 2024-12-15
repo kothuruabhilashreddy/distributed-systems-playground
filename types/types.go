@@ -363,6 +363,11 @@ func (px *Server) sendCommitPhase(acceptSuccess tpp.AcceptResponse) (res bool, e
 			fmt.Println("wahl table updation failed in commit phase")
 			return false, err
 		}
+		err = db.AddToDataStore(px.ID, acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer, "P", acceptSuccess.AcceptedVal.Sender, acceptSuccess.AcceptedVal.Receiver, acceptSuccess.AcceptedVal.Amount)
+		if err != nil {
+			fmt.Println("datastore table updation failed in commit phase")
+			return false, err
+		}
 	} else {
 		//update table, release locks
 		fmt.Println("This is intra shard:", acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer, acceptSuccess.AcceptedVal.Sender, acceptSuccess.AcceptedVal.Receiver, acceptSuccess.AcceptedVal.Amount, acceptSuccess.AcceptNumBn, acceptSuccess.AcceptedNumServer, "so adding into datastore")

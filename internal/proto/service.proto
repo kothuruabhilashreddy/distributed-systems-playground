@@ -140,6 +140,14 @@ message CommitState {
     string accept_Server = 3;
 }
 
+message DataItem {
+    int64 dataItem = 1;
+}
+
+
+message DataStoreRecords {
+    repeated DataStore record = 1;
+}
 
 // Paxos Service definition, containing the necessary RPC calls.
 service TwoPhaseProto {
@@ -153,12 +161,8 @@ service TwoPhaseProto {
     rpc Commit(CommitRequest) returns (google.protobuf.Empty);
 
     rpc UpdateServerState(State) returns (google.protobuf.Empty);
-    rpc GetBalance(google.protobuf.Empty) returns (BalanceResponse);
+    rpc PrintBalance(DataItem) returns (BalanceResponse);
     rpc SendCatchUpData(CatchUpRequest) returns (CatchUpResponse);
-    rpc GetLocalLogs(GetLocalLogsRequest) returns (GetLocalLogsResponse);
-    rpc GetMainBlocks(GetMainBlocksRequest) returns (GetMainBlocksResp);
+    rpc PrintDataStore(google.protobuf.Empty) returns (DataStoreRecords);
     rpc GetPerformance(google.protobuf.Empty) returns (PerformanceResponse);
-    rpc GetClientBalanceFromServer(GetClientBalFromServerReq) returns (GetClientBalFromServerRes);
-
-
 }

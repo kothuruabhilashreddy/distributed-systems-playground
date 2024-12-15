@@ -222,7 +222,7 @@ func CommitIntraShard(dbName string, acceptNumBN int64, acceptNumServer string, 
 
 	// Add a record to the DataStore table
 	insertDataStoreQuery := `INSERT INTO DataStore (AcceptNumBN, AcceptNumServer, TransactionStatus, Sender, Receiver, Amount) VALUES (?, ?, ?, ?, ?, ?)`
-	_, err = db.Exec(insertDataStoreQuery, acceptNumBN, acceptNumServer, "C", sender, receiver, amount)
+	_, err = db.Exec(insertDataStoreQuery, acceptNumBN, acceptNumServer, "", sender, receiver, amount)
 	if err != nil {
 		return fmt.Errorf("failed to insert into DataStore: %v", err)
 	}
@@ -338,6 +338,69 @@ func UpdateBalance(dbName string, sender, receiver, amount int64) error {
 		return fmt.Errorf("failed to update receiver balance: %v", err)
 	}
 	return nil
+}
+
+func PrintBalance(dbName string, dataItem int64) (int64, error) {
+	// Connect to the database
+	fmt.Println("Connecting to ", dbName, ".db")
+	db, err := sql.Open("sqlite3", fmt.Sprintf("%s.db", dbName))
+	if err != nil {
+		return -1, fmt.Errorf("failed to connect to database: %v", err)
+	}
+	defer db.Close()
+
+	// Query to check locks
+	query := `
+		SELECT Amount
+		FROM Balances 
+		WHERE DataItem = ?
+	`
+
+	var amount int64
+	err = db.QueryRow(query, dataItem).Scan(&amount)
+	if err != nil {
+		return -1, fmt.Errorf("error executing query: %v", err)
+	}
+
+	// Return true if locks exist
+	return amount, nil
+}
+
+func FetchDataStore(dbName string) (*tpp.DataStoreRecords, error) {
+	fmt.Println("Connecting to ", dbName, ".db")
+	db, err := sql.Open("sqlite3", fmt.Sprintf("%s.db", dbName))
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to database: %v", err)
+	}
+	defer db.Close()
+
+	// Query to fetch records
+	query := `SELECT AcceptNumBN, AcceptNumServer, TransactionStatus, Sender, Receiver, Amount FROM DataStore`
+	rows, err := db.Query(query)
+	if err != nil {
+		return nil, fmt.Errorf("error executing query: %v", err)
+	}
+	defer rows.Close()
+
+	var records []*tpp.DataStore
+	for rows.Next() {
+		record := &tpp.DataStore{}
+		err := rows.Scan(&record.AcceptNumBN, &record.AcceptNumServer, &record.TransactionStatus, &record.Sender, &record.Receiver, &record.Amount)
+		if err != nil {
+			return nil, fmt.Errorf("error scanning row: %v", err)
+		}
+		records = append(records, record)
+	}
+
+	// Check for errors encountered during iteration
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating rows: %v", err)
+	}
+
+	// Return empty records if no rows are found
+	return &tpp.DataStoreRecords{
+		Record: records,
+	}, nil
 }
 
 func CatchUpDataStore(dbName string, startItem, endItem int64) ([]*tpp.DataStore, error) {

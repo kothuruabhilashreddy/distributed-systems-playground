@@ -20,18 +20,16 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	TwoPhaseProto_PerformTransaction_FullMethodName         = "/paxos.TwoPhaseProto/PerformTransaction"
-	TwoPhaseProto_ClientCommit_FullMethodName               = "/paxos.TwoPhaseProto/ClientCommit"
-	TwoPhaseProto_Prepare_FullMethodName                    = "/paxos.TwoPhaseProto/Prepare"
-	TwoPhaseProto_Accept_FullMethodName                     = "/paxos.TwoPhaseProto/Accept"
-	TwoPhaseProto_Commit_FullMethodName                     = "/paxos.TwoPhaseProto/Commit"
-	TwoPhaseProto_UpdateServerState_FullMethodName          = "/paxos.TwoPhaseProto/UpdateServerState"
-	TwoPhaseProto_GetBalance_FullMethodName                 = "/paxos.TwoPhaseProto/GetBalance"
-	TwoPhaseProto_SendCatchUpData_FullMethodName            = "/paxos.TwoPhaseProto/SendCatchUpData"
-	TwoPhaseProto_GetLocalLogs_FullMethodName               = "/paxos.TwoPhaseProto/GetLocalLogs"
-	TwoPhaseProto_GetMainBlocks_FullMethodName              = "/paxos.TwoPhaseProto/GetMainBlocks"
-	TwoPhaseProto_GetPerformance_FullMethodName             = "/paxos.TwoPhaseProto/GetPerformance"
-	TwoPhaseProto_GetClientBalanceFromServer_FullMethodName = "/paxos.TwoPhaseProto/GetClientBalanceFromServer"
+	TwoPhaseProto_PerformTransaction_FullMethodName = "/paxos.TwoPhaseProto/PerformTransaction"
+	TwoPhaseProto_ClientCommit_FullMethodName       = "/paxos.TwoPhaseProto/ClientCommit"
+	TwoPhaseProto_Prepare_FullMethodName            = "/paxos.TwoPhaseProto/Prepare"
+	TwoPhaseProto_Accept_FullMethodName             = "/paxos.TwoPhaseProto/Accept"
+	TwoPhaseProto_Commit_FullMethodName             = "/paxos.TwoPhaseProto/Commit"
+	TwoPhaseProto_UpdateServerState_FullMethodName  = "/paxos.TwoPhaseProto/UpdateServerState"
+	TwoPhaseProto_PrintBalance_FullMethodName       = "/paxos.TwoPhaseProto/PrintBalance"
+	TwoPhaseProto_SendCatchUpData_FullMethodName    = "/paxos.TwoPhaseProto/SendCatchUpData"
+	TwoPhaseProto_PrintDataStore_FullMethodName     = "/paxos.TwoPhaseProto/PrintDataStore"
+	TwoPhaseProto_GetPerformance_FullMethodName     = "/paxos.TwoPhaseProto/GetPerformance"
 )
 
 // TwoPhaseProtoClient is the client API for TwoPhaseProto service.
@@ -48,12 +46,10 @@ type TwoPhaseProtoClient interface {
 	// Sends the decision on whether to accept or reject a proposal.
 	Commit(ctx context.Context, in *CommitRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	UpdateServerState(ctx context.Context, in *State, opts ...grpc.CallOption) (*emptypb.Empty, error)
-	GetBalance(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*BalanceResponse, error)
+	PrintBalance(ctx context.Context, in *DataItem, opts ...grpc.CallOption) (*BalanceResponse, error)
 	SendCatchUpData(ctx context.Context, in *CatchUpRequest, opts ...grpc.CallOption) (*CatchUpResponse, error)
-	GetLocalLogs(ctx context.Context, in *GetLocalLogsRequest, opts ...grpc.CallOption) (*GetLocalLogsResponse, error)
-	GetMainBlocks(ctx context.Context, in *GetMainBlocksRequest, opts ...grpc.CallOption) (*GetMainBlocksResp, error)
+	PrintDataStore(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*DataStoreRecords, error)
 	GetPerformance(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*PerformanceResponse, error)
-	GetClientBalanceFromServer(ctx context.Context, in *GetClientBalFromServerReq, opts ...grpc.CallOption) (*GetClientBalFromServerRes, error)
 }
 
 type twoPhaseProtoClient struct {
@@ -124,10 +120,10 @@ func (c *twoPhaseProtoClient) UpdateServerState(ctx context.Context, in *State, 
 	return out, nil
 }
 
-func (c *twoPhaseProtoClient) GetBalance(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*BalanceResponse, error) {
+func (c *twoPhaseProtoClient) PrintBalance(ctx context.Context, in *DataItem, opts ...grpc.CallOption) (*BalanceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BalanceResponse)
-	err := c.cc.Invoke(ctx, TwoPhaseProto_GetBalance_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, TwoPhaseProto_PrintBalance_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -144,20 +140,10 @@ func (c *twoPhaseProtoClient) SendCatchUpData(ctx context.Context, in *CatchUpRe
 	return out, nil
 }
 
-func (c *twoPhaseProtoClient) GetLocalLogs(ctx context.Context, in *GetLocalLogsRequest, opts ...grpc.CallOption) (*GetLocalLogsResponse, error) {
+func (c *twoPhaseProtoClient) PrintDataStore(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*DataStoreRecords, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetLocalLogsResponse)
-	err := c.cc.Invoke(ctx, TwoPhaseProto_GetLocalLogs_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *twoPhaseProtoClient) GetMainBlocks(ctx context.Context, in *GetMainBlocksRequest, opts ...grpc.CallOption) (*GetMainBlocksResp, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetMainBlocksResp)
-	err := c.cc.Invoke(ctx, TwoPhaseProto_GetMainBlocks_FullMethodName, in, out, cOpts...)
+	out := new(DataStoreRecords)
+	err := c.cc.Invoke(ctx, TwoPhaseProto_PrintDataStore_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -168,16 +154,6 @@ func (c *twoPhaseProtoClient) GetPerformance(ctx context.Context, in *emptypb.Em
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PerformanceResponse)
 	err := c.cc.Invoke(ctx, TwoPhaseProto_GetPerformance_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *twoPhaseProtoClient) GetClientBalanceFromServer(ctx context.Context, in *GetClientBalFromServerReq, opts ...grpc.CallOption) (*GetClientBalFromServerRes, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetClientBalFromServerRes)
-	err := c.cc.Invoke(ctx, TwoPhaseProto_GetClientBalanceFromServer_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -198,12 +174,10 @@ type TwoPhaseProtoServer interface {
 	// Sends the decision on whether to accept or reject a proposal.
 	Commit(context.Context, *CommitRequest) (*emptypb.Empty, error)
 	UpdateServerState(context.Context, *State) (*emptypb.Empty, error)
-	GetBalance(context.Context, *emptypb.Empty) (*BalanceResponse, error)
+	PrintBalance(context.Context, *DataItem) (*BalanceResponse, error)
 	SendCatchUpData(context.Context, *CatchUpRequest) (*CatchUpResponse, error)
-	GetLocalLogs(context.Context, *GetLocalLogsRequest) (*GetLocalLogsResponse, error)
-	GetMainBlocks(context.Context, *GetMainBlocksRequest) (*GetMainBlocksResp, error)
+	PrintDataStore(context.Context, *emptypb.Empty) (*DataStoreRecords, error)
 	GetPerformance(context.Context, *emptypb.Empty) (*PerformanceResponse, error)
-	GetClientBalanceFromServer(context.Context, *GetClientBalFromServerReq) (*GetClientBalFromServerRes, error)
 	mustEmbedUnimplementedTwoPhaseProtoServer()
 }
 
@@ -232,23 +206,17 @@ func (UnimplementedTwoPhaseProtoServer) Commit(context.Context, *CommitRequest) 
 func (UnimplementedTwoPhaseProtoServer) UpdateServerState(context.Context, *State) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateServerState not implemented")
 }
-func (UnimplementedTwoPhaseProtoServer) GetBalance(context.Context, *emptypb.Empty) (*BalanceResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetBalance not implemented")
+func (UnimplementedTwoPhaseProtoServer) PrintBalance(context.Context, *DataItem) (*BalanceResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method PrintBalance not implemented")
 }
 func (UnimplementedTwoPhaseProtoServer) SendCatchUpData(context.Context, *CatchUpRequest) (*CatchUpResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SendCatchUpData not implemented")
 }
-func (UnimplementedTwoPhaseProtoServer) GetLocalLogs(context.Context, *GetLocalLogsRequest) (*GetLocalLogsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetLocalLogs not implemented")
-}
-func (UnimplementedTwoPhaseProtoServer) GetMainBlocks(context.Context, *GetMainBlocksRequest) (*GetMainBlocksResp, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetMainBlocks not implemented")
+func (UnimplementedTwoPhaseProtoServer) PrintDataStore(context.Context, *emptypb.Empty) (*DataStoreRecords, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method PrintDataStore not implemented")
 }
 func (UnimplementedTwoPhaseProtoServer) GetPerformance(context.Context, *emptypb.Empty) (*PerformanceResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetPerformance not implemented")
-}
-func (UnimplementedTwoPhaseProtoServer) GetClientBalanceFromServer(context.Context, *GetClientBalFromServerReq) (*GetClientBalFromServerRes, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetClientBalanceFromServer not implemented")
 }
 func (UnimplementedTwoPhaseProtoServer) mustEmbedUnimplementedTwoPhaseProtoServer() {}
 func (UnimplementedTwoPhaseProtoServer) testEmbeddedByValue()                       {}
@@ -379,20 +347,20 @@ func _TwoPhaseProto_UpdateServerState_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
-func _TwoPhaseProto_GetBalance_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(emptypb.Empty)
+func _TwoPhaseProto_PrintBalance_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DataItem)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(TwoPhaseProtoServer).GetBalance(ctx, in)
+		return srv.(TwoPhaseProtoServer).PrintBalance(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: TwoPhaseProto_GetBalance_FullMethodName,
+		FullMethod: TwoPhaseProto_PrintBalance_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(TwoPhaseProtoServer).GetBalance(ctx, req.(*emptypb.Empty))
+		return srv.(TwoPhaseProtoServer).PrintBalance(ctx, req.(*DataItem))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -415,38 +383,20 @@ func _TwoPhaseProto_SendCatchUpData_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
-func _TwoPhaseProto_GetLocalLogs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetLocalLogsRequest)
+func _TwoPhaseProto_PrintDataStore_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(emptypb.Empty)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(TwoPhaseProtoServer).GetLocalLogs(ctx, in)
+		return srv.(TwoPhaseProtoServer).PrintDataStore(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: TwoPhaseProto_GetLocalLogs_FullMethodName,
+		FullMethod: TwoPhaseProto_PrintDataStore_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(TwoPhaseProtoServer).GetLocalLogs(ctx, req.(*GetLocalLogsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _TwoPhaseProto_GetMainBlocks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetMainBlocksRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(TwoPhaseProtoServer).GetMainBlocks(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: TwoPhaseProto_GetMainBlocks_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(TwoPhaseProtoServer).GetMainBlocks(ctx, req.(*GetMainBlocksRequest))
+		return srv.(TwoPhaseProtoServer).PrintDataStore(ctx, req.(*emptypb.Empty))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -465,24 +415,6 @@ func _TwoPhaseProto_GetPerformance_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(TwoPhaseProtoServer).GetPerformance(ctx, req.(*emptypb.Empty))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _TwoPhaseProto_GetClientBalanceFromServer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GetClientBalFromServerReq)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(TwoPhaseProtoServer).GetClientBalanceFromServer(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: TwoPhaseProto_GetClientBalanceFromServer_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(TwoPhaseProtoServer).GetClientBalanceFromServer(ctx, req.(*GetClientBalFromServerReq))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -519,28 +451,20 @@ var TwoPhaseProto_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _TwoPhaseProto_UpdateServerState_Handler,
 		},
 		{
-			MethodName: "GetBalance",
-			Handler:    _TwoPhaseProto_GetBalance_Handler,
+			MethodName: "PrintBalance",
+			Handler:    _TwoPhaseProto_PrintBalance_Handler,
 		},
 		{
 			MethodName: "SendCatchUpData",
 			Handler:    _TwoPhaseProto_SendCatchUpData_Handler,
 		},
 		{
-			MethodName: "GetLocalLogs",
-			Handler:    _TwoPhaseProto_GetLocalLogs_Handler,
-		},
-		{
-			MethodName: "GetMainBlocks",
-			Handler:    _TwoPhaseProto_GetMainBlocks_Handler,
+			MethodName: "PrintDataStore",
+			Handler:    _TwoPhaseProto_PrintDataStore_Handler,
 		},
 		{
 			MethodName: "GetPerformance",
 			Handler:    _TwoPhaseProto_GetPerformance_Handler,
-		},
-		{
-			MethodName: "GetClientBalanceFromServer",
-			Handler:    _TwoPhaseProto_GetClientBalanceFromServer_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
