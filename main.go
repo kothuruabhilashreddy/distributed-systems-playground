@@ -316,13 +316,12 @@ func GenerateKeyPair(bits int, serverName string) (*rsa.PrivateKey, error) {
 
 func (c *Client) sendToLeaderWithTimeout(timeout time.Duration) bool {
 	serverRespCh := make(chan *pb.PbftResponse)
-	var res *pb.PbftResponse // Declare the result variable here
+	var res *pb.PbftResponse
 	go func() {
 		conn, err := connection.GetConnection(constants.Servers[c.viewNumber%7])
 		if err != nil {
-			// Wait until timeout is reached to trigger view change
 			fmt.Println("Connection failed; need to initiate view change:", err)
-			return // Exit the goroutine if connection fails
+			return
 		}
 		defer conn.Close()
 
@@ -404,7 +403,6 @@ func updateNodeStatus(status string, nodeID string, state bool) error {
 }
 
 func flushServerData(server string) {
-	fmt.Println("Flushing Data.....")
 	conn, err := connection.GetConnection(server)
 	if err != nil {
 		// Wait until timeout is reached to trigger view change
@@ -430,52 +428,98 @@ func main() {
 		fmt.Println("Error:", err)
 		return
 	}
-	for _, set := range sets {
-		// flushing data at client side and servere side need to done
-		client := Make(set)
-		client.privateKey = clientPrivateKey
-		go func() {
-			initializePbftClient("localhost:5008", client)
-		}()
-		for _, server := range constants.Servers {
-			flushServerData(server)
+	go func() {
+		initializePbftClient("localhost:5008", &Client{})
+	}()
+	var length = len(sets)
+	var idx = 0
+	for {
+		fmt.Println("Select option")
+		fmt.Println("1. Proceed to next set of transactions")
+		fmt.Println("2. PrintBalance()")
+		fmt.Println("3. PrintDatastore()")
+		fmt.Println("0. Exit")
+
+		// Read user input
+		var input string
+		fmt.Scanln(&input)
+
+		// Convert input to integer
+		num, err := strconv.Atoi(input)
+		if err != nil {
+			fmt.Println("Invalid input. Please enter a valid integer.")
+			continue
 		}
-		for _, bNode := range set.ByzantineNodes {
-			updateNodeStatus("Byzantine", bNode, true)
-		}
-		for _, activeNode := range set.LiveServers {
-			updateNodeStatus("Active", activeNode, true)
-		}
-		index := 0
-		for index < len(set.Transactions) {
-			tx := set.Transactions[index]
-			client.currentTransaction = tx
-			client.transactionTimeStamp = timestamppb.Now()
-			resp := client.sendToLeaderWithTimeout(10 * time.Second)
-			if resp {
-				fmt.Printf("transaction from %s is success\n", tx.SenderServer)
-				index++
-			} else {
-				fmt.Println("View change call initiated from client to all servers...")
-				count := constants.F
-				oldView := client.viewNumber
-				i := 0
-				for i = 1; i <= count; i++ {
-					fmt.Println("Notifying all clients for view change, current view:", client.viewNumber, "tx:", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
-					client.notifyReplicasofFailure()
-					fmt.Println("Sleeping for 5 seconds...")
-					time.Sleep(5 * time.Second)
-					fmt.Println("Awake after sleep.")
-					if oldView < client.viewNumber {
-						break
-					}
+
+		// Switch case based on the input number
+		switch num {
+		case 1:
+			if idx >= length {
+				fmt.Println("No further transaction sets available")
+				continue
+			}
+			fmt.Println("Transaction set: ", idx+1)
+			for _, set := range sets {
+				// flushing data at client side and servere side need to done
+				client := Make(set)
+				client.privateKey = clientPrivateKey
+				for _, server := range constants.Servers {
+					flushServerData(server)
 				}
-				if i > count {
-					println("More Failure Nodes found...")
-					index++
+				for _, bNode := range set.ByzantineNodes {
+					updateNodeStatus("Byzantine", bNode, true)
+				}
+				for _, activeNode := range set.LiveServers {
+					updateNodeStatus("Active", activeNode, true)
+				}
+				index := 0
+				prevTransaction := false
+				for index < len(set.Transactions) {
+					tx := set.Transactions[index]
+					client.currentTransaction = tx
+					if !prevTransaction {
+						client.transactionTimeStamp = timestamppb.Now()
+					}
+					resp := client.sendToLeaderWithTimeout(10 * time.Second)
+					if resp {
+						fmt.Printf("transaction from %s is success\n", tx.SenderServer)
+						index++
+					} else {
+						fmt.Println("View change call initiated from client to all servers...")
+						count := constants.F
+						oldView := client.viewNumber
+						prevTransaction = true
+						i := 0
+						for i = 1; i <= count; i++ { // Stopping forcefully as there are more than 2 faulty/byzatine nodes
+							fmt.Println("Notifying all clients for view change, current view:", client.viewNumber, "tx:", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
+							client.notifyReplicasofFailure()
+							time.Sleep(1 * time.Second) // waiting for followers response
+							if oldView < client.viewNumber {
+								break
+							}
+						}
+						if i > count {
+							index++
+						}
+						prevTransaction = false
+					}
+					println("More than F Failure/Byzantine Nodes found...")
 				}
 			}
+		case 2:
+			fmt.Println("Print DB")
+
+		case 3:
+			fmt.Println("Print Status")
+		case 4:
+			fmt.Println("Print View")
+		case 0:
+			fmt.Println("Exiting the program.")
+			return
+		default:
+			fmt.Println("You entered an invalid option. Please enter positive numbers, or 0 to exit.")
 		}
+
 	}
 
 }
