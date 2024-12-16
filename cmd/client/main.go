@@ -118,7 +118,7 @@ func initiatePaxosTransaction(trx types.Transaction, address []string, senderClu
 				connectionMutex.Unlock()
 				return
 			}
-			client := tpp.NewTwoPhaseProtoClient(connection) // Use the generated function to create the client
+			client := tpp.NewTwoPhaseProtoClient(connection)
 			connectionMutex.Lock()
 			conn1 = connection
 			client1 = client
@@ -134,7 +134,7 @@ func initiatePaxosTransaction(trx types.Transaction, address []string, senderClu
 				connectionMutex.Unlock()
 				return
 			}
-			client := tpp.NewTwoPhaseProtoClient(connection) // Use the generated function to create the client
+			client := tpp.NewTwoPhaseProtoClient(connection)
 			connectionMutex.Lock()
 			conn2 = connection
 			client2 = client
@@ -453,7 +453,7 @@ func main() {
 
 		case 0:
 			fmt.Println("Exiting the program.")
-			return // Exit the program
+			return
 		default:
 			fmt.Println("You entered an invalid option. Please enter positive numbers, or 0 to exit.")
 		}
