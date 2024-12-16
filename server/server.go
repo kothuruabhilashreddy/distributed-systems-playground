@@ -23,12 +23,13 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type PrePrepareRequestDigest struct {
-	Transaction *pb.Transaction `json:"transaction"`
-	ViewNumber  int64           `json:"viewNumber"`
-	SequenceNo  int64           `json:"sequenceNo"`
+	Transaction *pb.Transaction        `json:"transaction"`
+	SequenceNo  int64                  `json:"sequenceNo"`
+	Timestamp   *timestamppb.Timestamp `json:"timeStamp"`
 }
 
 type PublicKeyEntry struct {
@@ -170,7 +171,7 @@ func (s *pbftServer) InitiateRelay(_ context.Context, req *pb.PbftRequest) (*emp
 	s.px.isInViewChange = true
 	var updatedView int64
 	fmt.Println("Initialized updatedview to xero:", updatedView, "for tx", req.Transaction.SenderServer, req.Transaction.ReceiverServer)
-	if s.px.currentView+1 >= s.px.lastUpdatedView+1 {
+	if s.px.currentView >= s.px.lastUpdatedView {
 		updatedView = s.px.currentView + 1
 	} else {
 		updatedView = s.px.lastUpdatedView + 1
@@ -244,6 +245,7 @@ func (s *pbftServer) UpdateByzantineServer(_ context.Context, req *pb.State) (*e
 
 func (s *pbftServer) PrePreparePhase(ctx context.Context, req *pb.PrePrepareRequest) (*pb.PrePrepareResponse, error) {
 	fmt.Println("PrePreparePhase - Received Pre-Prepare Request")
+	fmt.Println("Sequence Number and VN:", req.SeqNumber, req.ViewNumber)
 
 	if !s.px.isActive {
 		fmt.Println("PrePreparePhase - Server is not active")
@@ -258,6 +260,7 @@ func (s *pbftServer) PrePreparePhase(ctx context.Context, req *pb.PrePrepareRequ
 		req.Timestamp,
 	)
 	if _, exists := s.px.transactionOrder[timeStampKey]; !exists {
+		fmt.Println("New transaction this is key not found before")
 		s.px.transactionOrder[timeStampKey] = true
 	}
 	s.px.mu.Unlock()
@@ -274,8 +277,8 @@ func (s *pbftServer) PrePreparePhase(ctx context.Context, req *pb.PrePrepareRequ
 	// Verify digest
 	calculatedDigest := connection.CalculateDigest(PrePrepareRequestDigest{
 		Transaction: req.Transaction,
-		ViewNumber:  req.ViewNumber,
 		SequenceNo:  req.SeqNumber,
+		Timestamp:   req.Timestamp,
 	})
 	if !bytes.Equal(calculatedDigest, req.Digest) {
 		fmt.Println("PrePreparePhase - Digest mismatch")
@@ -291,7 +294,6 @@ func (s *pbftServer) PrePreparePhase(ctx context.Context, req *pb.PrePrepareRequ
 			fmt.Println("PrePreparePhase - Digest mismatch:", accepted.Digest, req.Digest)
 			return &pb.PrePrepareResponse{Success: false}, fmt.Errorf("different request with the same sequence number")
 		}
-		return &pb.PrePrepareResponse{Success: true}, nil
 	}
 
 	// Digest and signature processing
@@ -305,6 +307,7 @@ func (s *pbftServer) PrePreparePhase(ctx context.Context, req *pb.PrePrepareRequ
 	s.px.sequenceHash[sequenceNo] = &pb.SequenceBlock{
 		ViewNo:              req.ViewNumber,
 		Digest:              calculatedDigest,
+		Timestamp:           req.Timestamp,
 		Status:              "PP",
 		PrePrepareResponses: []*pb.PrePrepareResponse{},
 	}
@@ -325,6 +328,8 @@ func (s *pbftServer) PrePreparePhase(ctx context.Context, req *pb.PrePrepareRequ
 }
 
 func (s *pbftServer) PreparePhase(ctx context.Context, req *pb.PrepareRequest) (*pb.PrepareResponse, error) {
+	fmt.Println("Gor prepare reques with values Seq:", req.SeqNumber, "Time:", req.Timestamp, "Trans:", req.Transaction)
+	fmt.Println("Current sEQUENCE:", s.px.currentSequenceNo)
 	// Step 1: Ensure the server is active and not Byzantine
 	if !s.px.isActive {
 		return nil, fmt.Errorf("server is not live")
@@ -342,7 +347,7 @@ func (s *pbftServer) PreparePhase(ctx context.Context, req *pb.PrepareRequest) (
 	s.px.mu.Lock()
 	defer s.px.mu.Unlock()
 
-	// Step 3: Check if we have already processed this sequence number
+	// Check if we have already processed this sequence number
 	sequenceBlock, exists := s.px.sequenceHash[req.SeqNumber]
 	if !exists {
 		return &pb.PrepareResponse{Success: false}, fmt.Errorf("sequence block not found")
@@ -351,22 +356,23 @@ func (s *pbftServer) PreparePhase(ctx context.Context, req *pb.PrepareRequest) (
 		return &pb.PrepareResponse{Success: false}, fmt.Errorf("invalid sequence status")
 	}
 
-	// Step 4: Validate the digest
+	//  Validate the digest
 	expectedDigest := connection.CalculateDigest(PrePrepareRequestDigest{
 		Transaction: req.Transaction,
-		ViewNumber:  req.ViewNumber,
-		SequenceNo:  req.SeqNumber,
+		SequenceNo:  s.px.currentSequenceNo,
+		Timestamp:   req.Timestamp,
 	})
 	if !bytes.Equal(expectedDigest, req.Digest) {
+		fmt.Println("ikkade poiyndhi")
 		return &pb.PrepareResponse{Success: false}, fmt.Errorf("digest mismatch")
 	}
 
-	// Step 5: Verify leader's signature
+	// Verify leader's signature
 	// if !s.px.verifySignature(req.Digest, req.Signature, s.px.leaderID) {
 	//     return &pb.PrepareResponse{Success: false}, fmt.Errorf("invalid leader signature")
 	// }
 
-	// Step 6: Verify PrePrepare responses
+	// Verify PrePrepare responses
 	matchingCount := 0
 	for _, prePrepareResp := range req.PrePrepareResponses {
 		if prePrepareResp.SeqNumber == req.SeqNumber &&
@@ -391,6 +397,7 @@ func (s *pbftServer) PreparePhase(ctx context.Context, req *pb.PrepareRequest) (
 		Digest:      req.Digest,
 		Transaction: req.Transaction,
 		ServerID:    s.px.me,
+		Timestamp:   req.Timestamp,
 	}
 	signature, err := s.px.signDigest(req.Digest)
 	if err != nil {
@@ -409,7 +416,7 @@ func (s *pbftServer) PreparePhase(ctx context.Context, req *pb.PrepareRequest) (
 func (s *pbftServer) Commit(ctx context.Context, req *pb.CommitRequest) (*pb.CommitResponse, error) {
 	fmt.Println("Request for commit phase with sn:", req.SeqNumber)
 
-	// Step 1: Ensure the server is active and not Byzantine
+	// Ensure the server is active and not Byzantine
 	if !s.px.isActive {
 		fmt.Println("Server is not active")
 		return nil, fmt.Errorf("server is not live")
@@ -420,7 +427,7 @@ func (s *pbftServer) Commit(ctx context.Context, req *pb.CommitRequest) (*pb.Com
 		return nil, fmt.Errorf("server is Byzantine")
 	}
 
-	// Step 2: Validate the incoming request for view number and sequence number
+	// Validate the incoming request for view number and sequence number
 	fmt.Println("Checking basic conditions in commit phase")
 	if req.ViewNumber != s.px.currentView || req.SeqNumber != s.px.currentSequenceNo {
 		fmt.Println("Basic conditions failed:")
@@ -429,25 +436,25 @@ func (s *pbftServer) Commit(ctx context.Context, req *pb.CommitRequest) (*pb.Com
 		return &pb.CommitResponse{Success: false}, fmt.Errorf("invalid view number or sequence number")
 	}
 
-	// Step 3: Lock to access shared state
+	// Lock to access shared state
 	s.px.mu.Lock()
 	defer s.px.mu.Unlock()
 
-	// Step 4: Check if we have already processed this sequence number
+	// Check if we have already processed this sequence number
 	// if _, exists := s.px.sequenceHash[req.SeqNumber]; exists {
 	// 	fmt.Println("Sequence number already exists")
 	// 	s.px.mu.Unlock()
 	// 	return &pb.CommitResponse{Success: true}, nil
 	// }
 
-	// Step 5: Verify that there are enough valid Prepare responses
+	// Verify that there are enough valid Prepare responses
 	if !s.verifyPrepareResponses(req.PrepareResonses) {
 		fmt.Println("Insufficient Prepare Responses")
 		return &pb.CommitResponse{Success: false}, fmt.Errorf("insufficient valid Prepare responses")
 	}
 	fmt.Println("enter step 6")
 
-	// Step 6: Mark the transaction as committed and execute it
+	// Mark the transaction as committed and execute it
 	sequenceBlock := &pb.SequenceBlock{
 		ViewNo:           req.ViewNumber,
 		Transaction:      req.Transaction,
@@ -459,7 +466,7 @@ func (s *pbftServer) Commit(ctx context.Context, req *pb.CommitRequest) (*pb.Com
 	// Store the sequence block
 	s.px.sequenceHash[req.SeqNumber] = sequenceBlock
 
-	// Step 7: Execute the transaction
+	// Execute the transaction
 	fmt.Println("entering step 7")
 	// s.px.mu.Unlock()
 	// s.px.mu.Lock()
@@ -471,16 +478,16 @@ func (s *pbftServer) Commit(ctx context.Context, req *pb.CommitRequest) (*pb.Com
 	// s.px.mu.Unlock()
 	fmt.Println("step 7 success")
 
-	// Step 8: Create and send a Commit response back to the leader
+	// Create and send a Commit response back to the leader
 	fmt.Println("Sending commit response back....")
 	dataToDigest := struct {
 		Transaction *pb.Transaction
-		ViewNumber  int64
 		SeqNumber   int64
+		Timestamp   *timestamppb.Timestamp
 	}{
 		Transaction: req.Transaction,
-		ViewNumber:  req.ViewNumber,
 		SeqNumber:   req.SeqNumber,
+		Timestamp:   req.Timestamp,
 	}
 	// s.px.mu.Lock()
 	digest := connection.CalculateDigest(dataToDigest)
@@ -503,7 +510,6 @@ func (s *pbftServer) verifyPrepareResponses(preparedResponses []*pb.PrepareRespo
 	for _, resp := range preparedResponses {
 		if resp.ViewNumber == s.px.currentView && resp.SeqNumber == s.px.currentSequenceNo {
 			validCount++
-			// Additional checks can be added here (like signature verification)
 		}
 	}
 
@@ -513,13 +519,11 @@ func (s *pbftServer) verifyPrepareResponses(preparedResponses []*pb.PrepareRespo
 
 func (s *pbftServer) InitiatePbft(ctx context.Context, req *pb.PbftRequest) (*pb.PbftResponse, error) {
 	fmt.Println("Initiating PBFT process")
-
 	if !s.px.isActive {
-		time.Sleep(2 * time.Second)
 		return &pb.PbftResponse{Success: false}, fmt.Errorf("server is not live")
 	}
 
-	// First Phase: PrePrepare with timeout
+	// First Phase: PrePrepare
 	prePrepareResp, err := s.initiatePhaseWithTimeout(ctx, req, s.px.initiatePrePreparePhase, "PrePrepare")
 	if err != nil || !prePrepareResp.Success {
 		fmt.Println("PrePrepare phase failed.")
@@ -527,16 +531,16 @@ func (s *pbftServer) InitiatePbft(ctx context.Context, req *pb.PbftRequest) (*pb
 	}
 	fmt.Println("PrePrepare phase succeeded.")
 
-	// Second Phase: Prepare with timeout
-	prepareResp, err := s.initiatePhaseWithTimeout(ctx, req, s.px.initiatePreparePhase, "Prepare")
+	// Second Phase: Prepare
+	prepareResp, err := s.initiatePhaseWithTimeout(ctx, prePrepareResp, s.px.initiatePreparePhase, "Prepare")
 	if err != nil || !prepareResp.Success {
 		fmt.Println("Prepare phase failed.")
 		return &pb.PbftResponse{Success: false}, nil
 	}
 	fmt.Println("Prepare phase succeeded.")
 
-	// Third Phase: Commit with timeout
-	commitResp, err := s.initiatePhaseWithTimeout(ctx, req, s.px.initiateCommitPhase, "Commit")
+	// Third Phase: Commit
+	commitResp, err := s.initiatePhaseWithTimeout(ctx, prepareResp, s.px.initiateCommitPhase, "Commit")
 	if err != nil || !commitResp.Success {
 		fmt.Println("Commit phase failed.")
 		return &pb.PbftResponse{Success: false}, nil
@@ -548,8 +552,8 @@ func (s *pbftServer) InitiatePbft(ctx context.Context, req *pb.PbftRequest) (*pb
 }
 
 // initiatePhaseWithTimeout handles the phase execution with a timeout and logging
-func (s *pbftServer) initiatePhaseWithTimeout(_ context.Context, req *pb.PbftRequest, phaseFunc func(*pb.PbftRequest) (*SuccessMessage, error), phaseName string) (*SuccessMessage, error) {
-	phaseDone := make(chan *SuccessMessage, 1)
+func (s *pbftServer) initiatePhaseWithTimeout(_ context.Context, req *pb.PbftRequest, phaseFunc func(*pb.PbftRequest) (*pb.PbftRequest, error), phaseName string) (*pb.PbftRequest, error) {
+	phaseDone := make(chan *pb.PbftRequest, 1)
 	errChan := make(chan error, 1)
 
 	// Start the phase function asynchronously
@@ -570,7 +574,7 @@ func (s *pbftServer) initiatePhaseWithTimeout(_ context.Context, req *pb.PbftReq
 		return resp, nil
 	case err := <-errChan:
 		return nil, err
-	case <-time.After(5 * time.Second): // Adjust the timeout duration as needed
+	case <-time.After(5 * time.Second):
 		fmt.Printf("%s phase timed out, initiating view change.\n", phaseName)
 		s.px.initiateViewChange()
 		return nil, fmt.Errorf("%s phase timed out", phaseName)
@@ -578,7 +582,7 @@ func (s *pbftServer) initiatePhaseWithTimeout(_ context.Context, req *pb.PbftReq
 }
 
 // logResponse logs the response for replicas to refer to in a linear PBFT setup
-func (s *pbftServer) logResponse(phaseName string, req *pb.PbftRequest, resp *SuccessMessage) {
+func (s *pbftServer) logResponse(phaseName string, req *pb.PbftRequest, resp *pb.PbftRequest) {
 	// Implement logging logic for the given phase, req, and resp.
 	// This can involve storing the responses in a structure accessible to replicas.
 	// fmt.Printf("Logged %s phase response for request %v: %v\n", phaseName, req, resp)
@@ -590,7 +594,7 @@ func (px *Server) initiateViewChange() {
 	fmt.Println("Initiating view change due to phase failure.")
 }
 
-func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*SuccessMessage, error) {
+func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*pb.PbftRequest, error) {
 	if !px.isActive {
 		return nil, fmt.Errorf("server is not live")
 	}
@@ -604,19 +608,23 @@ func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*SuccessMessage,
 	)
 	sequenceNo := px.currentSequenceNo
 	if _, exists := px.transactionOrder[timeStampKey]; !exists {
+		fmt.Println("This is the new key: ", timeStampKey)
+		fmt.Println("Transaction not recorded before so sending it with new sequence number to initate prepare phase: ", px.currentSequenceNo+1)
 		px.currentSequenceNo++
 		sequenceNo = px.currentSequenceNo
 		px.transactionOrder[timeStampKey] = true
 	}
+	fmt.Println("This is a old transaction with sNo and VNo:", sequenceNo, px.currentView)
 	dataToDigest := PrePrepareRequestDigest{
 		Transaction: req.Transaction,
-		ViewNumber:  px.currentView,
 		SequenceNo:  sequenceNo,
+		Timestamp:   req.Timestamp,
 	}
 	digest := connection.CalculateDigest(dataToDigest)
 	px.sequenceHash[sequenceNo] = &pb.SequenceBlock{
 		ViewNo:              px.currentView,
 		Transaction:         req.Transaction,
+		Timestamp:           req.Timestamp,
 		Digest:              digest,
 		Status:              "PP",
 		PrePrepareResponses: []*pb.PrePrepareResponse{},
@@ -641,7 +649,7 @@ func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*SuccessMessage,
 			signature, err := px.signDigest(px.sequenceHash[px.currentSequenceNo].Digest)
 			if err != nil {
 				fmt.Println("initiatePrePreparePhase - Signature creation failed")
-				return &SuccessMessage{Success: false}, fmt.Errorf("signature verification failed: %v", err)
+				return &pb.PbftRequest{Success: false}, fmt.Errorf("signature verification failed: %v", err)
 			}
 			selfLog := &pb.PrePrepareResponse{
 				Success:     true,
@@ -742,15 +750,22 @@ func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*SuccessMessage,
 	requiredCount := 2 * constants.F
 	if successCount >= requiredCount {
 		fmt.Println("initiatePrePreparePhase - Consensus achieved in PrePrepare phase")
-		return &SuccessMessage{Success: true}, nil
+		return &pb.PbftRequest{
+			Success:     true,
+			Transaction: req.Transaction,
+			Timestamp:   req.Timestamp,
+			Digest:      digest,
+			Signature:   req.Signature,
+			ViewNumber:  req.ViewNumber,
+		}, nil
 	}
 
 	fmt.Println("initiatePrePreparePhase - Consensus not achieved, triggering view change")
 	px.initiateViewChange()
-	return &SuccessMessage{Success: false}, nil
+	return &pb.PbftRequest{Success: false}, nil
 }
 
-func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, error) {
+func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*pb.PbftRequest, error) {
 	if !px.isActive {
 		return nil, fmt.Errorf("server is not live")
 	}
@@ -760,16 +775,6 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 	}
 	fmt.Println("Entering Prepare phase")
 
-	px.mu.Lock()
-	sequenceBlock, exists := px.sequenceHash[px.currentSequenceNo]
-	if !exists || sequenceBlock.Status != "PP" {
-		px.mu.Unlock()
-		return nil, fmt.Errorf("transaction not prepared in PrePrepare phase")
-	}
-	sequenceBlock.Status = "P"
-	px.sequenceHash[px.currentSequenceNo] = sequenceBlock
-	px.mu.Unlock()
-
 	responseCh := make(chan *pb.PrepareResponse, len(px.peers))
 	var wg sync.WaitGroup
 	timeoutCh := time.After(5 * time.Second)
@@ -778,13 +783,13 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 	// Leader's own prepare response
 	dataToDigest := PrePrepareRequestDigest{
 		Transaction: req.Transaction,
-		ViewNumber:  px.currentView,
 		SequenceNo:  px.currentSequenceNo,
+		Timestamp:   req.Timestamp,
 	}
 	digest := connection.CalculateDigest(dataToDigest)
 	signature, err := px.signDigest(digest)
 	if err != nil {
-		return &SuccessMessage{Success: false}, fmt.Errorf("leader signature creation failed: %v", err)
+		return &pb.PbftRequest{Success: false}, fmt.Errorf("leader signature creation failed: %v", err)
 	}
 	leaderResponse := &pb.PrepareResponse{
 		Success:     true,
@@ -796,6 +801,11 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 		ServerID:    px.me,
 	}
 	px.mu.Lock()
+	sequenceBlock, exists := px.sequenceHash[px.currentSequenceNo]
+	if !exists || sequenceBlock.Status != "PP" {
+		px.mu.Unlock()
+		return nil, fmt.Errorf("transaction not prepared in PrePrepare phase")
+	}
 	sequenceBlock.PrepareResponses = append(sequenceBlock.PrepareResponses, leaderResponse)
 	px.mu.Unlock()
 
@@ -824,6 +834,7 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 				Digest:              digest,
 				Transaction:         req.Transaction,
 				PrePrepareResponses: sequenceBlock.PrePrepareResponses,
+				Timestamp:           req.Timestamp,
 			}
 
 			peerResp, err := client.PreparePhase(ctx, prepareRequest)
@@ -848,10 +859,21 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 				requiredCount := 2*constants.F + 1
 				if successCount >= requiredCount {
 					fmt.Println("Consensus achieved in Prepare phase")
-					return &SuccessMessage{Success: true}, nil
+					px.mu.Lock()
+					sequenceBlock.Status = "P"
+					px.sequenceHash[px.currentSequenceNo] = sequenceBlock
+					px.mu.Unlock()
+					return &pb.PbftRequest{
+						Success:     true,
+						Transaction: req.Transaction,
+						Digest:      digest,
+						Signature:   signature,
+						ViewNumber:  req.ViewNumber,
+						Timestamp:   req.Timestamp,
+					}, nil
 				}
 				fmt.Println("Consensus not achieved in Prepare phase")
-				return &SuccessMessage{Success: false}, nil
+				return &pb.PbftRequest{Success: false}, nil
 			}
 			if peerResp == nil || !peerResp.Success {
 				continue
@@ -869,7 +891,7 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*SuccessMessage, er
 
 		case <-timeoutCh:
 			fmt.Println("Prepare phase timed out")
-			return &SuccessMessage{Success: false}, fmt.Errorf("prepare phase timeout")
+			return &pb.PbftRequest{Success: false}, fmt.Errorf("prepare phase timeout")
 		}
 	}
 }
@@ -888,14 +910,14 @@ func (px *Server) verifyPrepareResponse(resp *pb.PrepareResponse) bool {
 	// Verify digest
 	dataToDigest := PrePrepareRequestDigest{
 		Transaction: resp.Transaction,
-		ViewNumber:  resp.ViewNumber,
 		SequenceNo:  resp.SeqNumber,
+		Timestamp:   resp.Timestamp,
 	}
 	expectedDigest := connection.CalculateDigest(dataToDigest)
 	return bytes.Equal(resp.Digest, expectedDigest)
 }
 
-func (px *Server) initiateCommitPhase(req *pb.PbftRequest) (*SuccessMessage, error) {
+func (px *Server) initiateCommitPhase(req *pb.PbftRequest) (*pb.PbftRequest, error) {
 	if !px.isActive {
 		return nil, fmt.Errorf("server is not live")
 	}
@@ -973,12 +995,12 @@ func (px *Server) initiateCommitPhase(req *pb.PbftRequest) (*SuccessMessage, err
 				if err != nil {
 					fmt.Println("execution failed", err)
 				}
-				return &SuccessMessage{Success: true}, nil
+				return &pb.PbftRequest{Success: true}, nil
 			}
 
 		case <-timeoutCh:
 			fmt.Println("Commit phase timed out")
-			return &SuccessMessage{Success: false}, fmt.Errorf("commit phase timeout")
+			return &pb.PbftRequest{Success: false}, fmt.Errorf("commit phase timeout")
 		}
 	}
 }
@@ -1047,23 +1069,23 @@ func (px *Server) verifyCommitResponse(resp *pb.CommitResponse) bool {
 	// return bytes.Equal(resp.Digest, expectedDigest)
 }
 
-func (px *Server) checkCommitConsensus(successCount int) (*SuccessMessage, error) {
+func (px *Server) checkCommitConsensus(successCount int) (*pb.PbftRequest, error) {
 	fmt.Println("******checking leader xonsesus to execute it*******")
 	requiredCount := 2 * constants.F
 	if successCount >= requiredCount {
 		fmt.Println("Consensus achieved in Commit phase")
 		err := px.executeTransaction(px.sequenceHash[px.currentSequenceNo].Transaction)
 		if err != nil {
-			return &SuccessMessage{Success: false}, fmt.Errorf("execution failed: %v", err)
+			return &pb.PbftRequest{Success: false}, fmt.Errorf("execution failed: %v", err)
 		}
 
 		// Update the sequence number and clean up
 		// delete(px.sequenceHash, px.currentSequenceNo-1)
 
-		return &SuccessMessage{Success: true}, nil
+		return &pb.PbftRequest{Success: true}, nil
 	}
 	fmt.Println("Consensus not achieved in Commit phase")
-	return &SuccessMessage{Success: false}, nil
+	return &pb.PbftRequest{Success: false}, nil
 }
 
 func (px *Server) executeTransaction(transaction *pb.Transaction) error {
@@ -1074,7 +1096,7 @@ func (px *Server) executeTransaction(transaction *pb.Transaction) error {
 
 	prevSeqNo := px.currentSequenceNo - 1
 	if prevSeqNo > 0 {
-		fmt.Println("Checking previous sequence no status for execution....")
+		fmt.Println("Checking previous sequence no status for execution....", prevSeqNo, "current:", px.currentSequenceNo)
 		if block, exists := px.sequenceHash[prevSeqNo]; !exists || block.Status != "E" {
 			fmt.Println("previous sequence not executed, failed*")
 			return fmt.Errorf("cannot execute transaction: previous sequence %d not in executed state", prevSeqNo)

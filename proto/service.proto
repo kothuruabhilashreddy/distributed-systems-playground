@@ -21,6 +21,7 @@ message pbftRequest {
     bytes digest = 4;
     bytes signature= 5;
     int64 viewNumber= 6;
+    bool Success = 7;
 }
 
 message pbftResponse {
@@ -44,6 +45,7 @@ message PrePrepareResponse {
     Transaction transaction = 5;
     bytes signature = 6;
     string serverID = 7;
+    google.protobuf.Timestamp timestamp = 8;
 }
 
 message PrepareRequest {
@@ -52,6 +54,7 @@ message PrepareRequest {
     bytes digest = 3;
     repeated PrePrepareResponse prePrepareResponses = 4;
     Transaction transaction = 5;
+    google.protobuf.Timestamp timestamp = 6;
 }
 
 message PrepareResponse {
@@ -62,6 +65,7 @@ message PrepareResponse {
     Transaction transaction = 5;
     string serverID = 6;
     bytes signature = 7;
+    google.protobuf.Timestamp timestamp = 8;
 }
 
 message CommitRequest {
@@ -69,6 +73,7 @@ message CommitRequest {
     int64 seq_number = 2;
     repeated PrepareResponse prepareResonses = 3;
     Transaction transaction = 4;
+    google.protobuf.Timestamp timestamp = 5;
 }
 
 message CommitResponse {
@@ -79,6 +84,7 @@ message CommitResponse {
     Transaction transaction = 5;
     string serverID = 6;
     bytes signature = 7;
+    google.protobuf.Timestamp timestamp = 8;
 }
 
 message State {

@@ -206,34 +206,6 @@ func (c *Client) notifyReplicasofFailure() {
 		wg.Wait()
 	}()
 
-	// for {
-	// 	select {
-	// 	case peerResp, ok := <-responseCh:
-	// 		if !ok {
-	// 			requiredCount := 2*constants.F + 1
-	// 			if successCount >= requiredCount {
-	// 				fmt.Println("Consensus achieved for view change")
-	// 				return &pb.RelayResp{Success: true, ViewNumber: peerResp.ViewNumber}, nil
-	// 			}
-	// 			fmt.Println("Consensus not achieved for view change")
-	// 			return &pb.RelayResp{Success: false}, nil
-	// 		}
-	// 		if peerResp == nil || !peerResp.Success {
-	// 			continue
-	// 		} else {
-	// 			successCount++
-	// 			requiredCount := 2*constants.F + 1
-	// 			if successCount >= requiredCount {
-	// 				fmt.Println("Consensus achieved in Prepare phase")
-	// 				return &pb.RelayResp{Success: true, ViewNumber: peerResp.ViewNumber}, nil
-	// 			}
-	// 		}
-
-	// 	case <-timeoutCh:
-	// 		fmt.Println("Prepare phase timed out")
-	// 		return &pb.RelayResp{Success: false}, nil
-	// 	}
-	// }
 }
 
 func savePrivateKeyToFile(fileName string, privateKey *rsa.PrivateKey) error {
@@ -459,58 +431,106 @@ func main() {
 				continue
 			}
 			fmt.Println("Transaction set: ", idx+1)
-			for _, set := range sets {
-				// flushing data at client side and servere side need to done
-				client := Make(set)
-				client.privateKey = clientPrivateKey
-				for _, server := range constants.Servers {
-					flushServerData(server)
-				}
-				for _, bNode := range set.ByzantineNodes {
-					updateNodeStatus("Byzantine", bNode, true)
-				}
-				for _, activeNode := range set.LiveServers {
-					updateNodeStatus("Active", activeNode, true)
-				}
-				index := 0
-				prevTransaction := false
-				for index < len(set.Transactions) {
-					tx := set.Transactions[index]
-					client.currentTransaction = tx
-					if !prevTransaction {
-						client.transactionTimeStamp = timestamppb.Now()
-					}
-					resp := client.sendToLeaderWithTimeout(10 * time.Second)
-					if resp {
-						fmt.Printf("transaction from %s is success\n", tx.SenderServer)
-						index++
-					} else {
-						fmt.Println("View change call initiated from client to all servers...")
-						count := constants.F
-						oldView := client.viewNumber
-						prevTransaction = true
-						i := 0
-						for i = 1; i <= count; i++ { // Stopping forcefully as there are more than 2 faulty/byzatine nodes
-							fmt.Println("Notifying all clients for view change, current view:", client.viewNumber, "tx:", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
-							client.notifyReplicasofFailure()
-							time.Sleep(1 * time.Second) // waiting for followers response
-							if oldView < client.viewNumber {
-								break
-							}
-						}
-						if i > count {
-							index++
-						}
-						prevTransaction = false
-					}
-					println("More than F Failure/Byzantine Nodes found...")
-				}
+			// flushing data at client side and servere side need to done
+			client := Make(sets[idx])
+			client.privateKey = clientPrivateKey
+			for _, server := range constants.Servers {
+				flushServerData(server)
 			}
-		case 2:
-			fmt.Println("Print DB")
+			for _, bNode := range sets[idx].ByzantineNodes {
+				updateNodeStatus("Byzantine", bNode, true)
+			}
+			for _, activeNode := range sets[idx].LiveServers {
+				updateNodeStatus("Active", activeNode, true)
+			}
+			index := 0
+			const (
+				consensusTimeout = 10 * time.Second
+				totalTimeout     = 1 * time.Minute
+			)
+			for index < len(sets[idx].Transactions) {
+				client.currentTransaction = sets[idx].Transactions[index]
+				transactionStartTime := time.Now()
+				for {
+					if time.Since(transactionStartTime) > totalTimeout {
+						//fmt.Printf("Transaction timeout exceeded for %s to %s. Skipping transaction.\n", tx.SenderServer, tx.ReceiverServer)
+						break
+					}
 
+					client.transactionTimeStamp = timestamppb.Now()
+
+					resp := client.sendToLeaderWithTimeout(consensusTimeout)
+
+					if resp {
+						//fmt.Printf("Transaction from %s to %s is successful.\n", tx.SenderServer, tx.ReceiverServer)
+						break
+					}
+
+					fmt.Println("Consensus failed or no response. Initiating view change...")
+
+					oldView := client.viewNumber
+					client.notifyReplicasofFailure()
+
+					time.Sleep(1 * time.Second)
+
+					if oldView < client.viewNumber {
+						fmt.Println("View change successful. Retrying transaction...")
+						continue
+					} else {
+						fmt.Println("View change failed. Skipping transaction.")
+						break
+					}
+				}
+				index++
+			}
+			idx++
+		case 2:
+			for _, server := range constants.Servers {
+				fmt.Print(server, ":	")
+				conn, err := connection.GetConnection(server)
+				if err != nil {
+					fmt.Printf("Error connecting to peer %s: %v\n", server, err)
+					return
+				}
+				defer conn.Close()
+
+				client := pb.NewPBFTClient(conn)
+				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+				defer cancel()
+
+				resp, err := client.CheckClientsBalance(ctx, &emptypb.Empty{})
+				for _, client := range resp.BalanceArray {
+					fmt.Print(client.Balance, "		")
+				}
+				fmt.Println("")
+			}
 		case 3:
 			fmt.Println("Print Status")
+			sqno := 0
+			for idx != 0 && sqno < len(sets[idx-1].Transactions) {
+				fmt.Print("PrintStatus(", sqno+1, ")")
+				for _, server := range constants.Servers {
+					conn, err := connection.GetConnection(server)
+					if err != nil {
+						fmt.Printf("Error connecting to peer %s: %v\n", server, err)
+						return
+					}
+					defer conn.Close()
+
+					client := pb.NewPBFTClient(conn)
+					ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+					defer cancel()
+
+					resp, err := client.DisplayServerState(ctx, &pb.Server{SeqId: int64(sqno)})
+					if err != nil {
+						fmt.Println("Failed connecting to server", err)
+					}
+					fmt.Print(resp.Status, "		")
+				}
+				fmt.Println("")
+				sqno++
+			}
+
 		case 4:
 			fmt.Println("Print View")
 		case 0:
