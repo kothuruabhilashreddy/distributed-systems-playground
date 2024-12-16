@@ -165,8 +165,12 @@ func signRequest(digest []byte, privateKey *rsa.PrivateKey) ([]byte, error) {
 	return rsa.SignPKCS1v15(rand.Reader, privateKey, crypto.SHA256, hashed[:])
 }
 
+var viewlogs []*pb.PbftRequest
+
 func (s *pbftServer) SubscribeViewChange(ctx context.Context, req *pb.PbftRequest) (*emptypb.Empty, error) {
+	fmt.Println("View now changes to: ", req.ViewNumber)
 	s.cx.viewNumber = req.ViewNumber
+	viewlogs = append(viewlogs, req)
 	return nil, nil
 }
 
@@ -286,11 +290,12 @@ func GenerateKeyPair(bits int, serverName string) (*rsa.PrivateKey, error) {
 	return privateKey, nil
 }
 
-func (c *Client) sendToLeaderWithTimeout(timeout time.Duration) bool {
+func (c *Client) sendToLeaderWithTimeout(timeout time.Duration, viewNumber int64) bool {
 	serverRespCh := make(chan *pb.PbftResponse)
 	var res *pb.PbftResponse
 	go func() {
-		conn, err := connection.GetConnection(constants.Servers[c.viewNumber%7])
+		fmt.Println("Sending the transaction to:", viewNumber)
+		conn, err := connection.GetConnection(constants.Servers[viewNumber%7])
 		if err != nil {
 			fmt.Println("Connection failed; need to initiate view change:", err)
 			return
@@ -409,7 +414,9 @@ func main() {
 		fmt.Println("Select option")
 		fmt.Println("1. Proceed to next set of transactions")
 		fmt.Println("2. PrintBalance()")
-		fmt.Println("3. PrintDatastore()")
+		fmt.Println("3. PrintStatus()")
+		fmt.Println("4. PrintLogs()")
+		fmt.Println("5. PrintView()")
 		fmt.Println("0. Exit")
 
 		// Read user input
@@ -434,6 +441,7 @@ func main() {
 			// flushing data at client side and servere side need to done
 			client := Make(sets[idx])
 			client.privateKey = clientPrivateKey
+			viewlogs = []*pb.PbftRequest{}
 			for _, server := range constants.Servers {
 				flushServerData(server)
 			}
@@ -445,8 +453,8 @@ func main() {
 			}
 			index := 0
 			const (
-				consensusTimeout = 10 * time.Second
-				totalTimeout     = 1 * time.Minute
+				consensusTimeout = 5 * time.Second
+				totalTimeout     = 20 * time.Second
 			)
 			for index < len(sets[idx].Transactions) {
 				client.currentTransaction = sets[idx].Transactions[index]
@@ -459,7 +467,7 @@ func main() {
 
 					client.transactionTimeStamp = timestamppb.Now()
 
-					resp := client.sendToLeaderWithTimeout(consensusTimeout)
+					resp := client.sendToLeaderWithTimeout(consensusTimeout, client.viewNumber)
 
 					if resp {
 						//fmt.Printf("Transaction from %s to %s is successful.\n", tx.SenderServer, tx.ReceiverServer)
@@ -468,18 +476,18 @@ func main() {
 
 					fmt.Println("Consensus failed or no response. Initiating view change...")
 
-					oldView := client.viewNumber
+					// oldView := client.viewNumber
 					client.notifyReplicasofFailure()
 
-					time.Sleep(1 * time.Second)
+					time.Sleep(5 * time.Second)
 
-					if oldView < client.viewNumber {
-						fmt.Println("View change successful. Retrying transaction...")
-						continue
-					} else {
-						fmt.Println("View change failed. Skipping transaction.")
-						break
-					}
+					// if oldView < client.viewNumber {
+					// 	fmt.Println("View change successful. Retrying transaction...")
+					// 	continue
+					// } else {
+					// 	fmt.Println("View change failed. Skipping transaction.")
+					// 	break
+					// }
 				}
 				index++
 			}
@@ -500,7 +508,7 @@ func main() {
 
 				resp, err := client.CheckClientsBalance(ctx, &emptypb.Empty{})
 				for _, client := range resp.BalanceArray {
-					fmt.Print(client.Balance, "		")
+					fmt.Print(client.Balance, "	")
 				}
 				fmt.Println("")
 			}
@@ -508,7 +516,7 @@ func main() {
 			fmt.Println("Print Status")
 			sqno := 0
 			for idx != 0 && sqno < len(sets[idx-1].Transactions) {
-				fmt.Print("PrintStatus(", sqno+1, ")")
+				fmt.Print("PrintStatus(", sqno+1, ")	")
 				for _, server := range constants.Servers {
 					conn, err := connection.GetConnection(server)
 					if err != nil {
@@ -521,18 +529,62 @@ func main() {
 					ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 					defer cancel()
 
-					resp, err := client.DisplayServerState(ctx, &pb.Server{SeqId: int64(sqno)})
+					resp, err := client.DisplayServerState(ctx, &pb.Server{SeqId: int64(sqno + 1)})
 					if err != nil {
 						fmt.Println("Failed connecting to server", err)
 					}
-					fmt.Print(resp.Status, "		")
+					fmt.Print(resp.Status, "	")
 				}
 				fmt.Println("")
 				sqno++
 			}
-
 		case 4:
-			fmt.Println("Print View")
+			fmt.Println("Print Logs")
+			sqno := 0
+			for idx != 0 && sqno < len(sets[idx-1].Transactions) {
+				fmt.Print("Sequence Number: ", sqno+1, ")	")
+				for _, server := range constants.Servers {
+					fmt.Println("S1:")
+					conn, err := connection.GetConnection(server)
+					if err != nil {
+						fmt.Printf("Error connecting to peer %s: %v\n", server, err)
+						return
+					}
+					defer conn.Close()
+
+					client := pb.NewPBFTClient(conn)
+					ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+					defer cancel()
+
+					resp, err := client.DisplayServerState(ctx, &pb.Server{SeqId: int64(sqno + 1)})
+					if err != nil {
+						fmt.Println("Failed connecting to server", err)
+					}
+					fmt.Println(resp)
+					// fmt.Println(resp.Transaction.SenderServer, " => ", resp.Transaction.ReceiverServer, " = ", resp.Transaction.Amount)
+					// fmt.Println("PrePrepare Responses:")
+					// for _, ppresp := range resp.PrePrepareResponses {
+					// 	fmt.Println("Resp Message: ", ppresp.Success, "Server: ", ppresp.ServerID)
+					// }
+					// fmt.Println("Prepare Responses:")
+					// for _, presp := range resp.PrepareResponses {
+					// 	fmt.Println("Resp Message: ", presp.Success, "Server: ", presp.ServerID)
+					// }
+					// fmt.Println("Commit Responses:")
+					// for _, cresp := range resp.PrepareResponses {
+					// 	fmt.Println("Resp Message: ", cresp.Success, "Server: ", cresp.ServerID)
+					// }
+
+				}
+				fmt.Println("")
+				sqno++
+			}
+		case 5:
+			fmt.Println("Print Viewlogs")
+			for _, vlog := range viewlogs {
+				println("View Number: ", vlog.ViewNumber, " ", vlog.Transaction.SenderServer, " -> ", vlog.Transaction.ReceiverServer, " = ", vlog.Transaction.Amount)
+			}
+
 		case 0:
 			fmt.Println("Exiting the program.")
 			return

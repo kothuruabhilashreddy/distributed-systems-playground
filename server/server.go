@@ -576,7 +576,7 @@ func (s *pbftServer) initiatePhaseWithTimeout(_ context.Context, req *pb.PbftReq
 		return nil, err
 	case <-time.After(5 * time.Second):
 		fmt.Printf("%s phase timed out, initiating view change.\n", phaseName)
-		s.px.initiateViewChange()
+		// s.px.initiateViewChange()
 		return nil, fmt.Errorf("%s phase timed out", phaseName)
 	}
 }
@@ -588,11 +588,9 @@ func (s *pbftServer) logResponse(phaseName string, req *pb.PbftRequest, resp *pb
 	// fmt.Printf("Logged %s phase response for request %v: %v\n", phaseName, req, resp)
 }
 
-// initiateViewChange initiates the view change process if a phase times out or fails
-func (px *Server) initiateViewChange() {
-	// Implement the logic to initiate a view change.
-	fmt.Println("Initiating view change due to phase failure.")
-}
+// func (px *Server) initiateViewChange() {
+// 	fmt.Println("Initiating view change due to phase failure.")
+// }
 
 func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*pb.PbftRequest, error) {
 	if !px.isActive {
@@ -638,7 +636,7 @@ func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*pb.PbftRequest,
 
 	timer := time.AfterFunc(5*time.Second, func() {
 		fmt.Println("PrePreparePhase - Consensus timer expired, initiating view change")
-		px.initiateViewChange()
+		// px.initiateViewChange()
 		close(responseCh)
 	})
 	defer timer.Stop()
@@ -761,7 +759,7 @@ func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*pb.PbftRequest,
 	}
 
 	fmt.Println("initiatePrePreparePhase - Consensus not achieved, triggering view change")
-	px.initiateViewChange()
+	// px.initiateViewChange()
 	return &pb.PbftRequest{Success: false}, nil
 }
 
