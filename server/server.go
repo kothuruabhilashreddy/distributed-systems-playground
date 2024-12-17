@@ -133,7 +133,7 @@ func (s *pbftServer) ViewChange(_ context.Context, req *pb.PbftRequest) (*emptyp
 					defer conn.Close()
 
 					client := pb.NewPBFTClient(conn)
-					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 					defer cancel()
 
 					client.NewView(ctx, req)
@@ -151,7 +151,7 @@ func (s *pbftServer) ViewChange(_ context.Context, req *pb.PbftRequest) (*emptyp
 			defer conn.Close()
 
 			client := pb.NewPBFTClient(conn)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 
 			client.SubscribeViewChange(ctx, req)
@@ -199,13 +199,14 @@ func (s *pbftServer) InitiateRelay(_ context.Context, req *pb.PbftRequest) (*emp
 			defer conn.Close()
 
 			client := pb.NewPBFTClient(conn)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 
 			client.ViewChange(ctx, &pb.PbftRequest{
 				ViewNumber:  updatedView,
 				Transaction: req.Transaction,
 				Timestamp:   req.Timestamp,
+				Server:      s.px.me,
 			})
 		}(server)
 	}
@@ -322,7 +323,7 @@ func (s *pbftServer) PrePreparePhase(ctx context.Context, req *pb.PrePrepareRequ
 		Signature:   signature,
 		ServerID:    s.px.me,
 	}
-
+	s.px.sequenceHash[sequenceNo].PrePrepareResponses = append(s.px.sequenceHash[sequenceNo].PrePrepareResponses, response)
 	fmt.Println("PrePreparePhase - Pre-Prepare Response created successfully")
 	return response, nil
 }
@@ -335,7 +336,7 @@ func (s *pbftServer) PreparePhase(ctx context.Context, req *pb.PrepareRequest) (
 		return nil, fmt.Errorf("server is not live")
 	}
 	if s.px.isByzantine {
-		time.Sleep(10 * time.Second)
+		time.Sleep(250 * time.Millisecond)
 		return nil, fmt.Errorf("server is Byzantine")
 	}
 
@@ -423,7 +424,7 @@ func (s *pbftServer) Commit(ctx context.Context, req *pb.CommitRequest) (*pb.Com
 	}
 	if s.px.isByzantine {
 		fmt.Println("Server is Byzantine, waiting 10 seconds....")
-		time.Sleep(10 * time.Second)
+		time.Sleep(20 * time.Millisecond)
 		return nil, fmt.Errorf("server is Byzantine")
 	}
 
@@ -574,7 +575,7 @@ func (s *pbftServer) initiatePhaseWithTimeout(_ context.Context, req *pb.PbftReq
 		return resp, nil
 	case err := <-errChan:
 		return nil, err
-	case <-time.After(5 * time.Second):
+	case <-time.After(500 * time.Millisecond):
 		fmt.Printf("%s phase timed out, initiating view change.\n", phaseName)
 		// s.px.initiateViewChange()
 		return nil, fmt.Errorf("%s phase timed out", phaseName)
@@ -634,7 +635,7 @@ func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*pb.PbftRequest,
 	responseCh := make(chan *pb.PrePrepareResponse, len(px.peers))
 	var wg sync.WaitGroup
 
-	timer := time.AfterFunc(5*time.Second, func() {
+	timer := time.AfterFunc(500*time.Millisecond, func() {
 		fmt.Println("PrePreparePhase - Consensus timer expired, initiating view change")
 		// px.initiateViewChange()
 		close(responseCh)
@@ -676,7 +677,7 @@ func (px *Server) initiatePrePreparePhase(req *pb.PbftRequest) (*pb.PbftRequest,
 			defer conn.Close()
 
 			client := pb.NewPBFTClient(conn)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 
 			px.mu.Lock()
@@ -768,14 +769,14 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*pb.PbftRequest, er
 		return nil, fmt.Errorf("server is not live")
 	}
 	if px.isByzantine {
-		time.Sleep(10 * time.Second)
+		time.Sleep(200 * time.Millisecond)
 		return nil, fmt.Errorf("server is Byzantine")
 	}
 	fmt.Println("Entering Prepare phase")
 
 	responseCh := make(chan *pb.PrepareResponse, len(px.peers))
 	var wg sync.WaitGroup
-	timeoutCh := time.After(5 * time.Second)
+	timeoutCh := time.After(500 * time.Millisecond)
 	successCount := 1
 
 	// Leader's own prepare response
@@ -823,7 +824,7 @@ func (px *Server) initiatePreparePhase(req *pb.PbftRequest) (*pb.PbftRequest, er
 			defer conn.Close()
 
 			client := pb.NewPBFTClient(conn)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 
 			prepareRequest := &pb.PrepareRequest{
@@ -920,7 +921,7 @@ func (px *Server) initiateCommitPhase(req *pb.PbftRequest) (*pb.PbftRequest, err
 		return nil, fmt.Errorf("server is not live")
 	}
 	if px.isByzantine {
-		time.Sleep(10 * time.Second)
+		time.Sleep(200 * time.Millisecond)
 		return nil, fmt.Errorf("server is Byzantine")
 	}
 	fmt.Println("Entered commit phase")
@@ -940,7 +941,7 @@ func (px *Server) initiateCommitPhase(req *pb.PbftRequest) (*pb.PbftRequest, err
 	var wg sync.WaitGroup
 
 	// Timeout setup
-	timeoutCh := time.After(5 * time.Second)
+	timeoutCh := time.After(500 * time.Millisecond)
 	successCount := 1 // Start with 1 to account for the leader's own "vote"
 
 	// Leader's own commit response
@@ -1031,7 +1032,7 @@ func (px *Server) sendCommitRequest(peer string, req *pb.PbftRequest, responseCh
 	defer conn.Close()
 
 	client := pb.NewPBFTClient(conn)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	commitRequest := &pb.CommitRequest{
 		ViewNumber:      px.currentView,
