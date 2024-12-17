@@ -169,7 +169,7 @@ var viewlogs []*pb.PbftRequest
 var viewNum int64 = 0
 
 func (s *pbftServer) SubscribeViewChange(ctx context.Context, req *pb.PbftRequest) (*emptypb.Empty, error) {
-	fmt.Println("View now changes to: ", req.ViewNumber)
+	//fmt.Println("View now changes to: ", req.ViewNumber)
 	if viewNum < req.ViewNumber {
 		viewNum = req.ViewNumber
 	}
@@ -196,7 +196,7 @@ func (c *Client) notifyReplicasofFailure() {
 			defer conn.Close()
 
 			client := pb.NewPBFTClient(conn)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 			defer cancel()
 
 			request := &pb.PbftRequest{
@@ -297,7 +297,7 @@ func (c *Client) sendToLeaderWithTimeout(timeout time.Duration, viewNumber int64
 	serverRespCh := make(chan *pb.PbftResponse)
 	var res *pb.PbftResponse
 	go func() {
-		fmt.Println("Sending the transaction to view:", viewNumber)
+		//fmt.Println("Sending the transaction to view:", viewNumber)
 		conn, err := connection.GetConnection(constants.Servers[viewNumber%7])
 		if err != nil {
 			fmt.Println("Connection failed; need to initiate view change:", err)
@@ -330,7 +330,7 @@ func (c *Client) sendToLeaderWithTimeout(timeout time.Duration, viewNumber int64
 			ViewNumber:  c.viewNumber,
 		}
 		// Make the PerformTransaction gRPC call
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 
 		response, err := client.InitiatePbft(ctx, pbftRequest)
@@ -367,7 +367,7 @@ func updateNodeStatus(status string, nodeID string, state bool) error {
 	defer conn.Close()
 
 	client := pb.NewPBFTClient(conn)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
 	switch status {
@@ -392,7 +392,7 @@ func flushServerData(server string) {
 	defer conn.Close()
 
 	client := pb.NewPBFTClient(conn)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	client.FlushServerData(ctx, &emptypb.Empty{})
 }
@@ -445,6 +445,7 @@ func main() {
 			client := Make(sets[idx])
 			client.privateKey = clientPrivateKey
 			viewlogs = []*pb.PbftRequest{}
+			viewNum = 0
 			for _, server := range constants.Servers {
 				flushServerData(server)
 			}
@@ -456,28 +457,28 @@ func main() {
 			}
 			index := 0
 			const (
-				consensusTimeout = 5 * time.Second
-				totalTimeout     = 40 * time.Second
+				consensusTimeout = 4 * time.Second
+				totalTimeout     = 6 * time.Second
 			)
 			for index < len(sets[idx].Transactions) {
 				client.currentTransaction = sets[idx].Transactions[index]
-				transactionStartTime := time.Now()
+				transactionStartTime := timestamppb.Now()
 				for {
-					if time.Since(transactionStartTime) > totalTimeout {
-						fmt.Printf("Transaction timeout exceeded for %s to %s. Skipping transaction.\n", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
+					if time.Since(transactionStartTime.AsTime()) > totalTimeout {
+						//fmt.Printf("Transaction timeout exceeded for %s to %s. Skipping transaction.\n", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
 						break
 					}
 
-					client.transactionTimeStamp = timestamppb.Now()
+					client.transactionTimeStamp = transactionStartTime
 					client.viewNumber = viewNum
 					resp := client.sendToLeaderWithTimeout(consensusTimeout, client.viewNumber)
 
 					if resp {
-						fmt.Printf("Transaction from %s to %s is successful.\n", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
+						//fmt.Printf("Transaction from %s to %s is successful.\n", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
 						break
 					}
 
-					fmt.Println("Consensus failed or no response. Initiating view change...")
+					//fmt.Println("Consensus failed or no response. Initiating view change...")
 
 					// oldView := client.viewNumber
 					client.notifyReplicasofFailure()
@@ -506,7 +507,7 @@ func main() {
 				defer conn.Close()
 
 				client := pb.NewPBFTClient(conn)
-				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
 
 				resp, err := client.CheckClientsBalance(ctx, &emptypb.Empty{})
@@ -529,14 +530,19 @@ func main() {
 					defer conn.Close()
 
 					client := pb.NewPBFTClient(conn)
-					ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 					defer cancel()
 
 					resp, err := client.DisplayServerState(ctx, &pb.Server{SeqId: int64(sqno + 1)})
 					if err != nil {
 						fmt.Println("Failed connecting to server", err)
 					}
-					fmt.Print(resp.Status, "	")
+					if len(resp.Status) == 0 {
+						fmt.Print("X", "	")
+					} else {
+						fmt.Print(resp.Status, "	")
+					}
+
 				}
 				fmt.Println("")
 				sqno++
@@ -545,9 +551,9 @@ func main() {
 			fmt.Println("Print Logs")
 			sqno := 0
 			for idx != 0 && sqno < len(sets[idx-1].Transactions) {
-				fmt.Print("Sequence Number: ", sqno+1, ")	")
+				fmt.Println("Sequence Number: ", sqno+1)
 				for _, server := range constants.Servers {
-					fmt.Println("S1:")
+					fmt.Println(server, ": ")
 					conn, err := connection.GetConnection(server)
 					if err != nil {
 						fmt.Printf("Error connecting to peer %s: %v\n", server, err)
@@ -556,27 +562,29 @@ func main() {
 					defer conn.Close()
 
 					client := pb.NewPBFTClient(conn)
-					ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 					defer cancel()
 
 					resp, err := client.DisplayServerState(ctx, &pb.Server{SeqId: int64(sqno + 1)})
 					if err != nil {
 						fmt.Println("Failed connecting to server", err)
 					}
-					fmt.Println(resp)
-					// fmt.Println(resp.Transaction.SenderServer, " => ", resp.Transaction.ReceiverServer, " = ", resp.Transaction.Amount)
-					// fmt.Println("PrePrepare Responses:")
-					// for _, ppresp := range resp.PrePrepareResponses {
-					// 	fmt.Println("Resp Message: ", ppresp.Success, "Server: ", ppresp.ServerID)
-					// }
-					// fmt.Println("Prepare Responses:")
-					// for _, presp := range resp.PrepareResponses {
-					// 	fmt.Println("Resp Message: ", presp.Success, "Server: ", presp.ServerID)
-					// }
-					// fmt.Println("Commit Responses:")
-					// for _, cresp := range resp.PrepareResponses {
-					// 	fmt.Println("Resp Message: ", cresp.Success, "Server: ", cresp.ServerID)
-					// }
+					// fmt.Println(resp)
+					if resp.Transaction != nil {
+						fmt.Println(resp.Transaction.SenderServer, " => ", resp.Transaction.ReceiverServer, " = ", resp.Transaction.Amount)
+						fmt.Println("PrePrepare Responses:")
+						for _, ppresp := range resp.PrePrepareResponses {
+							fmt.Println("Resp Message: ", ppresp.Success, "Server: ", ppresp.ServerID)
+						}
+						fmt.Println("Prepare Responses:")
+						for _, presp := range resp.PrepareResponses {
+							fmt.Println("Resp Message: ", presp.Success, "Server: ", presp.ServerID)
+						}
+						fmt.Println("Commit Responses:")
+						for _, cresp := range resp.PrepareResponses {
+							fmt.Println("Resp Message: ", cresp.Success, "Server: ", cresp.ServerID)
+						}
+					}
 
 				}
 				fmt.Println("")
@@ -585,7 +593,7 @@ func main() {
 		case 5:
 			fmt.Println("Print Viewlogs")
 			for _, vlog := range viewlogs {
-				println("View Number: ", vlog.ViewNumber, " ", vlog.Transaction.SenderServer, " -> ", vlog.Transaction.ReceiverServer, " = ", vlog.Transaction.Amount)
+				println("Server Requested View Change: ", vlog.Server, "View Number: ", vlog.ViewNumber, " ", vlog.Transaction.SenderServer, " -> ", vlog.Transaction.ReceiverServer, " = ", vlog.Transaction.Amount)
 			}
 
 		case 0:
