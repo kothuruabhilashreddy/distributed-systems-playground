@@ -166,10 +166,13 @@ func signRequest(digest []byte, privateKey *rsa.PrivateKey) ([]byte, error) {
 }
 
 var viewlogs []*pb.PbftRequest
+var viewNum int64 = 0
 
 func (s *pbftServer) SubscribeViewChange(ctx context.Context, req *pb.PbftRequest) (*emptypb.Empty, error) {
 	fmt.Println("View now changes to: ", req.ViewNumber)
-	s.cx.viewNumber = req.ViewNumber
+	if viewNum < req.ViewNumber {
+		viewNum = req.ViewNumber
+	}
 	viewlogs = append(viewlogs, req)
 	return nil, nil
 }
@@ -294,7 +297,7 @@ func (c *Client) sendToLeaderWithTimeout(timeout time.Duration, viewNumber int64
 	serverRespCh := make(chan *pb.PbftResponse)
 	var res *pb.PbftResponse
 	go func() {
-		fmt.Println("Sending the transaction to:", viewNumber)
+		fmt.Println("Sending the transaction to view:", viewNumber)
 		conn, err := connection.GetConnection(constants.Servers[viewNumber%7])
 		if err != nil {
 			fmt.Println("Connection failed; need to initiate view change:", err)
@@ -454,23 +457,23 @@ func main() {
 			index := 0
 			const (
 				consensusTimeout = 5 * time.Second
-				totalTimeout     = 20 * time.Second
+				totalTimeout     = 40 * time.Second
 			)
 			for index < len(sets[idx].Transactions) {
 				client.currentTransaction = sets[idx].Transactions[index]
 				transactionStartTime := time.Now()
 				for {
 					if time.Since(transactionStartTime) > totalTimeout {
-						//fmt.Printf("Transaction timeout exceeded for %s to %s. Skipping transaction.\n", tx.SenderServer, tx.ReceiverServer)
+						fmt.Printf("Transaction timeout exceeded for %s to %s. Skipping transaction.\n", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
 						break
 					}
 
 					client.transactionTimeStamp = timestamppb.Now()
-
+					client.viewNumber = viewNum
 					resp := client.sendToLeaderWithTimeout(consensusTimeout, client.viewNumber)
 
 					if resp {
-						//fmt.Printf("Transaction from %s to %s is successful.\n", tx.SenderServer, tx.ReceiverServer)
+						fmt.Printf("Transaction from %s to %s is successful.\n", client.currentTransaction.SenderServer, client.currentTransaction.ReceiverServer)
 						break
 					}
 
@@ -479,7 +482,7 @@ func main() {
 					// oldView := client.viewNumber
 					client.notifyReplicasofFailure()
 
-					time.Sleep(5 * time.Second)
+					time.Sleep(2 * time.Second)
 
 					// if oldView < client.viewNumber {
 					// 	fmt.Println("View change successful. Retrying transaction...")

@@ -1092,14 +1092,14 @@ func (px *Server) executeTransaction(transaction *pb.Transaction) error {
 
 	fmt.Println("entered execute phase")
 
-	prevSeqNo := px.currentSequenceNo - 1
-	if prevSeqNo > 0 {
-		fmt.Println("Checking previous sequence no status for execution....", prevSeqNo, "current:", px.currentSequenceNo)
-		if block, exists := px.sequenceHash[prevSeqNo]; !exists || block.Status != "E" {
-			fmt.Println("previous sequence not executed, failed*")
-			return fmt.Errorf("cannot execute transaction: previous sequence %d not in executed state", prevSeqNo)
-		}
-	}
+	// prevSeqNo := px.currentSequenceNo - 1
+	// if prevSeqNo > 0 {
+	// 	fmt.Println("Checking previous sequence no status for execution....", prevSeqNo, "current:", px.currentSequenceNo)
+	// 	if block, exists := px.sequenceHash[prevSeqNo]; !exists || block.Status != "E" {
+	// 		fmt.Println("previous sequence not executed, failed*")
+	// 		return fmt.Errorf("cannot execute transaction: previous sequence %d not in executed state", prevSeqNo)
+	// 	}
+	// }
 
 	// Get the current sequence block
 	sequenceBlock, exists := px.sequenceHash[px.currentSequenceNo]
