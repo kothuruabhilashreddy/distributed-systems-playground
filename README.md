@@ -15,8 +15,6 @@ This project implements a Practical Byzantine Fault Tolerance (PBFT) consensus a
 7. [Usage](#usage)
 8. [Testing](#testing)
 9. [Analysis and Findings](#analysis-and-findings)
-10. [Missing Functionalities](#missing-functionalities)
-11. [Future Improvements](#future-improvements)
 
 ## Architecture Overview
 
@@ -364,80 +362,6 @@ Example:
    - Fixed number of servers (7)
    - O(n²) message complexity
    - Limited by Byzantine fault tolerance
-
-## Missing Functionalities
-
-### 1. **Signature Verification**
-- **Issue**: Signature verification is commented out in most places
-- **Impact**: Reduces security guarantees
-- **Location**: `server.go` lines 273, 372, 736, 906, 1062
-
-### 2. **Complete View Change Implementation**
-- **Issue**: View change logic is partially implemented
-- **Impact**: May not handle all failure scenarios
-- **Location**: `main.go` lines 483-494
-
-### 3. **Checkpointing**
-- **Issue**: No checkpointing mechanism for state recovery
-- **Impact**: Cannot recover from complete system failure
-- **Missing**: State persistence and recovery
-
-### 4. **Message Ordering**
-- **Issue**: No explicit message ordering guarantees
-- **Impact**: Potential for message reordering attacks
-- **Missing**: Sequence number validation
-
-### 5. **Client Authentication**
-- **Issue**: No client authentication mechanism
-- **Impact**: Any client can send transactions
-- **Missing**: Client identity verification
-
-### 6. **Network Partition Handling**
-- **Issue**: No explicit partition tolerance
-- **Impact**: System may split during network partitions
-- **Missing**: Partition detection and resolution
-
-### 7. **Performance Optimization**
-- **Issue**: No batching or pipelining
-- **Impact**: Lower throughput
-- **Missing**: Transaction batching, parallel processing
-
-### 8. **Configuration Management**
-- **Issue**: Hardcoded constants and configurations
-- **Impact**: Difficult to modify system parameters
-- **Missing**: Configuration files, dynamic reconfiguration
-
-## Future Improvements
-
-### 1. **Security Enhancements**
-- Implement complete signature verification
-- Add client authentication
-- Implement message ordering guarantees
-
-### 2. **Fault Tolerance**
-- Complete view change implementation
-- Add checkpointing mechanism
-- Implement partition tolerance
-
-### 3. **Performance Optimization**
-- Add transaction batching
-- Implement pipelining
-- Optimize network communication
-
-### 4. **Monitoring and Observability**
-- Add metrics collection
-- Implement health checks
-- Add performance monitoring
-
-### 5. **Configuration Management**
-- Add configuration files
-- Implement dynamic reconfiguration
-- Add runtime parameter adjustment
-
-### 6. **Testing and Validation**
-- Add unit tests
-- Implement integration tests
-- Add performance benchmarks
 
 ## Conclusion
 
