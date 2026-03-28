@@ -1,0 +1,144 @@
+syntax = "proto3";
+
+option go_package = "apaxos-kothuruabhilashreddy/proto";
+
+package pbft;
+
+import "google/protobuf/timestamp.proto";
+
+import "google/protobuf/empty.proto";
+
+message Transaction {
+    string sender_server = 1;  
+    string receiver_server = 2; 
+    int64 amount = 3;       
+}
+
+message pbftRequest {
+    Transaction transaction = 1;
+    google.protobuf.Timestamp timestamp = 2;
+    string client = 3;
+    bytes digest = 4;
+    bytes signature= 5;
+    int64 viewNumber= 6;
+    bool Success = 7;
+    string Server = 8;
+}
+
+message pbftResponse {
+    bool success = 2;
+}
+
+message PrePrepareRequest {
+    int64 view_number = 1;
+    int64 seq_number = 2;
+    bytes digest = 3;
+    Transaction transaction = 4;
+    bytes signature = 5;
+    google.protobuf.Timestamp timestamp = 6;
+}
+
+message PrePrepareResponse {
+    bool success = 1;
+    int64 view_number = 2;
+    int64 seq_number = 3;
+    bytes digest = 4;
+    Transaction transaction = 5;
+    bytes signature = 6;
+    string serverID = 7;
+    google.protobuf.Timestamp timestamp = 8;
+}
+
+message PrepareRequest {
+    int64 view_number = 1;
+    int64 seq_number = 2;
+    bytes digest = 3;
+    repeated PrePrepareResponse prePrepareResponses = 4;
+    Transaction transaction = 5;
+    google.protobuf.Timestamp timestamp = 6;
+}
+
+message PrepareResponse {
+    bool success = 1;
+    int64 view_number = 2;
+    int64 seq_number = 3;
+    bytes digest = 4;
+    Transaction transaction = 5;
+    string serverID = 6;
+    bytes signature = 7;
+    google.protobuf.Timestamp timestamp = 8;
+}
+
+message CommitRequest {
+    int64 view_number = 1;
+    int64 seq_number = 2;
+    repeated PrepareResponse prepareResonses = 3;
+    Transaction transaction = 4;
+    google.protobuf.Timestamp timestamp = 5;
+}
+
+message CommitResponse {
+    bool success = 1;
+    int64 view_number = 2;
+    int64 seq_number = 3;
+    bytes digest = 4;
+    Transaction transaction = 5;
+    string serverID = 6;
+    bytes signature = 7;
+    google.protobuf.Timestamp timestamp = 8;
+}
+
+message State {
+    bool state = 1;
+}
+
+message Server {
+    string id = 1;
+    int64 seq_id = 2;
+}
+
+message SequenceBlock {
+	int64 viewNo = 1;
+	Transaction transaction = 2;
+	bytes digest = 3;
+	string status = 4;            
+	repeated PrePrepareResponse prePrepareResponses = 5;
+	repeated PrepareResponse prepareResponses=6;
+	repeated CommitResponse commitResponses = 7;
+	google.protobuf.Timestamp timestamp = 8;
+}
+
+message Balance {
+    string client = 1;
+    int64 balance = 2;
+}
+
+message ClientsBalance {
+    repeated Balance balanceArray = 1;
+}
+
+message RelayResp {
+	bool success = 1;
+	int64 viewNumber=2;
+}
+
+service PBFT {
+    rpc initiatePbft (pbftRequest) returns (pbftResponse);
+    rpc PrePreparePhase (PrePrepareRequest) returns (PrePrepareResponse);
+    rpc PreparePhase (PrepareRequest) returns (PrepareResponse);
+    rpc Commit (CommitRequest) returns (CommitResponse);
+
+    rpc UpdateServerState(State) returns (google.protobuf.Empty);
+    rpc UpdateByzantineServer(State) returns (google.protobuf.Empty);
+    rpc displayServerState(Server) returns (SequenceBlock);
+    rpc checkClientsBalance(google.protobuf.Empty) returns (ClientsBalance);
+    rpc ViewChange(pbftRequest) returns (google.protobuf.Empty);
+    rpc NewView(pbftRequest) returns (google.protobuf.Empty);
+
+    rpc InitiateRelay(pbftRequest) returns (google.protobuf.Empty);
+
+    rpc flushServerData(google.protobuf.Empty) returns (google.protobuf.Empty);
+
+
+    rpc SubscribeViewChange(pbftRequest) returns (google.protobuf.Empty);
+}
